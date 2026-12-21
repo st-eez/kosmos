@@ -421,6 +421,14 @@ public struct Session: Sendable {
         return byUser || isOnFocusedDisplay(window) ? .follow(window) : .reassert
     }
 
+    /// What Kosmos does with the focus when `window` unminimizes (docs/tree.md, docs/focus.md).
+    /// Unmanaged or non-minimized windows are left alone; without user input, a window on a
+    /// hidden workspace or another display returns without stealing focus from `focusedDisplay`.
+    public func focusOnUnminimize(_ window: WindowID, byUser: Bool) -> UnhideFocus {
+        guard parkReason(of: window) == .minimized else { return .stays }
+        return byUser || isOnFocusedDisplay(window) ? .follow(window) : .reassert
+    }
+
     public func isParked(_ window: WindowID) -> Bool {
         guard let name = home[window] else { return false }
         return workspaces[name]!.parked.contains { $0.window == window }

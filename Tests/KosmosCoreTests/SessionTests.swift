@@ -534,6 +534,26 @@ private func session(_ names: [String] = ["1", "2", "3"]) -> Session {
     #expect(plan.focus == .window(1) && plan.hide == [3])
 }
 
+@Test func unminimizeFollowsOnlyFocusedDisplayWithoutUserInputAndIgnoresUnmanagedWindows() {
+    var s = Desk.session()
+    _ = s.add(1, to: "1")
+    _ = s.add(4, to: "1")
+    _ = s.add(2, to: "5")
+    _ = s.add(3, to: "6")
+    _ = s.adopt(1)
+    _ = s.park([2, 3, 4], because: .minimized)
+    // Unmanaged or non-minimized window: left completely alone (never reasserts).
+    #expect(s.focusOnUnminimize(999, byUser: false) == .stays)
+    #expect(s.focusOnUnminimize(1, byUser: false) == .stays)
+    // Without user input: hidden workspace and other shown display reassert; focused display follows.
+    #expect(s.focusOnUnminimize(3, byUser: false) == .reassert)
+    #expect(s.focusOnUnminimize(2, byUser: false) == .reassert)
+    #expect(s.focusOnUnminimize(4, byUser: false) == .follow(4))
+    // With user input: follows everywhere.
+    #expect(s.focusOnUnminimize(2, byUser: true) == .follow(2))
+    #expect(s.focusOnUnminimize(3, byUser: true) == .follow(3))
+}
+
 @Test func anAppUnhiddenInTheBackgroundIsNotFollowed() {
     // Live on 2026-09-29, computer use unhid Spotify and Activity Monitor on the left panel at
     // the end of its turn, and Kosmos followed them away from Claude on the main panel.

@@ -385,11 +385,15 @@ extension Controller {
         case .minimized(let id, true):
             depart([id], because: .minimized)
         case .minimized(let id, false):
-            // Without user input, an unminimized window on a hidden workspace or another display
-            // returns without stealing focus from the active display (docs/focus.md).
-            let follow = session.isOnFocusedDisplay(id)
-                || owner[id].map { userCause(of: $0, at: report.received) != nil } == true
-            returned([id], follow: follow ? id : nil, reassert: !follow, at: report.received)
+            let byUser = owner[id].map { userCause(of: $0, at: report.received) != nil } == true
+            switch session.focusOnUnminimize(id, byUser: byUser) {
+            case .stays:
+                break
+            case .follow(let window):
+                returned([id], follow: window, byUser: byUser, at: report.received)
+            case .reassert:
+                returned([id], follow: nil, byUser: false, reassert: true, at: report.received)
+            }
         case .frameApplied(let id, let target, let readBack):
             let asked = "asked \(Int(target.width))x\(Int(target.height)), kept \(Int(readBack.width))x\(Int(readBack.height))"
             // Concealed or on a hidden workspace, a window refused once at most, and its

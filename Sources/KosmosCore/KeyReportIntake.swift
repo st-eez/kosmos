@@ -366,8 +366,9 @@ public struct KeyReportIntake: Sendable {
             // off the user's active display (docs/focus.md). On Miss.accept the retry already
             // missed twice, so stop instead of looping into the kill switch.
             if !facts.onFocusedDisplay(window), facts.userCause(report.reporter, report.received) == nil {
+                if report.miss == .accept { return .none }
                 facts.note(.notTheUsers(report))
-                return report.miss == .accept ? .none : .requestFocus(retry: false)
+                return .requestFocus(retry: false)
             }
             return .adopt(window, bringsPointer: bringsPointer(report, facts))
         case .follow(let window):
