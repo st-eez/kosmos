@@ -77,6 +77,8 @@ public struct KeyReportIntake: Sendable {
         public var userPressedJustBefore: () -> Bool
         /// The app launched after the empty workspace's window last became key.
         public var launchedSinceEmptyWorkspaceKeyed: (Int32) -> Bool
+        /// Whether the window's workspace is on the currently focused display (docs/focus.md).
+        public var onFocusedDisplay: (WindowID) -> Bool
         /// What makes a change the given app made at the given stamp the user's, or nil when no
         /// input of his could have (OwnInput).
         public var userCause: (Int32, ContinuousClock.Instant) -> OwnInput.Cause?
@@ -90,6 +92,7 @@ public struct KeyReportIntake: Sendable {
                     pointer: PointerReadings,
                     userPressedJustBefore: @escaping () -> Bool,
                     launchedSinceEmptyWorkspaceKeyed: @escaping (Int32) -> Bool,
+                    onFocusedDisplay: @escaping (WindowID) -> Bool = { _ in true },
                     userCause: @escaping (Int32, ContinuousClock.Instant) -> OwnInput.Cause?,
                     note: @escaping (Note) -> Void) {
             self.workspace = workspace
@@ -106,6 +109,7 @@ public struct KeyReportIntake: Sendable {
             self.pointer = pointer
             self.userPressedJustBefore = userPressedJustBefore
             self.launchedSinceEmptyWorkspaceKeyed = launchedSinceEmptyWorkspaceKeyed
+            self.onFocusedDisplay = onFocusedDisplay
             self.userCause = userCause
             self.note = note
         }
@@ -224,13 +228,17 @@ public struct KeyReportIntake: Sendable {
     }
 
     /// Admits `window`. The report its app keyed it by before it had a place waits for
-    /// `placed` when Kosmos follows it to a hidden workspace, and is dropped otherwise.
+    /// `placed` when Kosmos follows it to a hidden workspace or refuses a non-user activation on
+    /// another display, and is dropped otherwise.
     public mutating func admit(_ window: WindowID, atLaunch: Bool, at now: ContinuousClock.Instant,
                                facts: Facts, reports: FocusReports) -> (focus: AdmissionFocus, bringsPointer: Bool) {
         let keyedBy = unplaced.flatMap { $0.key == .window(window) && !reports.isStale($0.received) ? $0 : nil }
-        let focus = AdmissionFocus.decide(keyed: keyedBy != nil,
-                                          shown: facts.workspace(window).map(facts.isShown) == true,
-                                          parked: facts.isParked(window), atLaunch: atLaunch, locked: facts.locked)
+        let decided = AdmissionFocus.decide(keyed: keyedBy != nil,
+                                            shown: facts.workspace(window).map(facts.isShown) == true,
+                                            parked: facts.isParked(window), atLaunch: atLaunch, locked: facts.locked)
+        let userOpened = decided == .adopt && !atLaunch ? keyedBy.map { facts.userCause($0.reporter, $0.received) != nil } : nil
+        let blockedOtherDisplay = decided == .adopt && !atLaunch && !facts.onFocusedDisplay(window) && userOpened == false
+        let focus: AdmissionFocus = blockedOtherDisplay ? .none : decided
         switch focus {
         case .awaitKey: admittedUnkeyed[window] = now
         case .placedHidden: placedHidden[window] = .admitted
@@ -240,7 +248,7 @@ public struct KeyReportIntake: Sendable {
             if focus == .placedHidden {
                 unplaced?.concealed = true
                 unplaced?.admitted = true
-            } else {
+            } else if !blockedOtherDisplay {
                 unplaced = nil
             }
         }
@@ -248,7 +256,7 @@ public struct KeyReportIntake: Sendable {
         // opened it (docs/focus-follows-mouse.md).
         return (focus, FocusChange.admission(focus, atLaunch: atLaunch)
             .movesPointer(mouseFollowsFocus: facts.mouseFollowsFocus, reading: facts.pointer)
-            && keyedBy.map { facts.userCause($0.reporter, $0.received) != nil } ?? true)
+            && (userOpened ?? true))
     }
 
     /// `new` takes the deselected tab's place (docs/tree.md), before the replace's plan runs.
@@ -354,6 +362,12 @@ public struct KeyReportIntake: Sendable {
         case .reassert:
             return .requestFocus(retry: report.miss == .retry)
         case .adopt(let window):
+            // A window on another display keyed with no input of the user's does not pull focus
+            // off the user's active display (docs/focus.md).
+            if !facts.onFocusedDisplay(window), facts.userCause(report.reporter, report.received) == nil {
+                facts.note(.notTheUsers(report))
+                return .requestFocus(retry: false)
+            }
             return .adopt(window, bringsPointer: bringsPointer(report, facts))
         case .follow(let window):
             // A window an agent, a script or `open -a` keyed shows no hidden workspace, and its

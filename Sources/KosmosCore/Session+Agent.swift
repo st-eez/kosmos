@@ -5,6 +5,20 @@ extension Session {
     /// Every session has it, after the profile's workspaces, and its windows float.
     public static let agent = "agent"
 
+    /// Where a window opened without user input lands (docs/displays.md): prefers a shown
+    /// workspace on a non-focused, non-busy display (empty first, then fewest windows), falling
+    /// back to the hidden `agent` workspace when every other display is focused or busy (such
+    /// as fullscreen video, or a single-display layout).
+    public func agentTarget(busyDisplays: Set<DisplayID> = []) -> String {
+        let candidates: [(workspace: String, count: Int)] = monitors.compactMap { monitor in
+            guard monitor.id != focusedDisplay, !busyDisplays.contains(monitor.id),
+                  let name = shown[monitor.id]
+            else { return nil }
+            return (name, windows(of: name).count)
+        }
+        return candidates.min { $0.count < $1.count }?.workspace ?? Self.agent
+    }
+
     /// `workspace agent`, as alt-`: shows the agent workspace on the focused display in place
     /// of the workspace there; from another display it moves here and gives that display its
     /// workspace back; focused, it goes and gives its display back (docs/displays.md). Nil

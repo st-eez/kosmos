@@ -207,3 +207,20 @@ import Testing
     #expect(s.workspace(of: 30) == "1" && !s.isFloating(30))
     #expect(plan?.frames[30] != nil && s.tile(of: 30) != nil)
 }
+
+@Test func agentTargetPicksAFreeNonFocusedNonBusyDisplayElseFallsBackToAgent() {
+    var s = Desk.session()
+    // Focused on main ("1"); left shows "5" (empty) and built-in shows "8" (1 window) -> picks "5".
+    _ = s.add(80, to: "8")
+    #expect(s.agentTarget() == "5")
+    // Fullscreen video on left -> skips left and picks built-in ("8").
+    #expect(s.agentTarget(busyDisplays: [Desk.left.id]) == "8")
+    // Both non-focused displays busy -> falls back to hidden agent workspace.
+    #expect(s.agentTarget(busyDisplays: [Desk.left.id, Desk.builtIn.id]) == Session.agent)
+    // Fewest windows wins when every free display has windows.
+    _ = s.add(50, to: "5"); _ = s.add(51, to: "5")
+    #expect(s.agentTarget() == "8")
+    // Single-display laptop profile -> falls back to hidden agent workspace.
+    let laptop = Session(names: ["1", "2"], display: CGRect(x: 0, y: 0, width: 1728, height: 1117))
+    #expect(laptop.agentTarget() == Session.agent)
+}

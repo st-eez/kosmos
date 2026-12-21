@@ -25,7 +25,11 @@ extension Controller {
             try? await Task.sleep(for: .milliseconds(100))
         }
         let name = NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.localizedName ?? app
-        if !mine().isEmpty { return Response(stdout: AgentOpenReport.new(app: name, windows: mine()).sentence) }
+        let opened = mine()
+        if !opened.isEmpty {
+            let workspace = session.workspace(of: opened[0]) ?? Session.agent
+            return Response(stdout: AgentOpenReport.new(app: name, windows: opened, workspace: workspace).sentence)
+        }
         // A tab its group does not show has an owner and no workspace (docs/tree.md).
         let had = owner.keys.filter { id in
             session.workspace(of: id) != nil && owner[id].map { inventory.appIdentity($0).bundleID == app } == true

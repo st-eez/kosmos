@@ -524,7 +524,7 @@ final class Controller {
     /// Ceiling: such a display other than the key window's slides nothing while it shows its
     /// desktop Space; reading each display's current Space would tell them apart
     /// (docs/geometry.md, docs/borders.md).
-    private var fullscreenDisplays: Set<DisplayID> {
+    var fullscreenDisplays: Set<DisplayID> {
         func display(of id: WindowID) -> DisplayID? { inventory.windows[id].flatMap { session.display(under: $0.frame) } }
         let displays = Set(session.parked(because: .fullscreen).compactMap(display))
         guard !displays.isEmpty, case .window(let id)? = key, !inFullscreenSpace, let desktop = display(of: id)

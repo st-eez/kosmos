@@ -77,9 +77,15 @@
     window does (below).
   - While no display shows it, its windows stay drawn under the desktop
     ([hiding.md](hiding.md)), so agents can capture and click them with no peek.
-  - Agents' windows reach it three ways: `kosmos open` claims the new windows of the app
-    it opens for 10 s ([ipc.md](ipc.md)), a rule's `workspace = 'agent'`, and `kosmos
-    move-node-to-workspace --window-id <id> agent`, which shows the window first. A
+  - Agents' windows reach a workspace out of the user's way (`Session.agentTarget`):
+    preferring a shown workspace on a non-focused, non-fullscreen display (empty first, then
+    fewest windows), and falling back to the hidden `agent` workspace when every other
+    display is focused or busy (for example a fullscreen video on a second monitor, or
+    single-display laptop mode). `kosmos open` claims the new windows of the app it opens
+    for 10 s ([ipc.md](ipc.md)) and sends them to that target over any rule; an unruled
+    window opened with no input of the user's (such as `cua-driver launch_app` or a script)
+    also lands there instead of on the focused workspace. A rule's `workspace = 'agent'` and
+    `kosmos move-node-to-workspace --window-id <id> agent` still target `agent` directly. A
     claim covers a window its app closed and kept and orders in again, which opens as a new
     one does ([tree.md](tree.md)). A claim goes by app, so a window the user opens in that app within the 10 s goes there
     too, and so do the windows an app restores as it launches. A window the inventory had

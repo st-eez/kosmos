@@ -87,16 +87,21 @@ extension Controller {
         let center = atLaunch ? inventory.windows[id].map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } : nil
         let float = WindowRule.floats(rule, axIdentifier: inventory.axIdentifier(id), zoomButtonEnabled: inventory.zoomButtonEnabled(id))
         let floats = float != nil
-        // A new window of an app an agent just opened, or one its app reopens, goes to the
-        // agent workspace, over its rule's workspace (docs/displays.md).
-        let claim = arrival != .detached && !atLaunch && session.savedWorkspace(of: id) == nil
-            ? app.bundleID.flatMap { agentClaims[$0]?.running(at: .now) } : nil
+        // A new window of an app an agent opened (`kosmos open`) or opened without user input
+        // (`cua-driver launch_app`, scripts) goes to a free non-focused, non-fullscreen display
+        // when one is shown, falling back to the hidden agent workspace (docs/displays.md).
+        let saved = session.savedWorkspace(of: id)
+        let fresh = arrival != .detached && !atLaunch && saved == nil
+        let claim = fresh ? app.bundleID.flatMap { agentClaims[$0]?.running(at: .now) } : nil
         let claimed = claim?.takes(id, reopened: arrival == .reopened) == true
-        let workspace = arrival == .detached ? nil : claimed ? Session.agent : rule?.workspace
+        let unprompted = fresh && !claimed && rule?.workspace == nil && userCause(of: pid, at: .now) == nil
+        let agentTarget = (claimed || unprompted) ? session.agentTarget(busyDisplays: busyDisplays()) : nil
+        let workspace = arrival == .detached ? nil
+            : claimed ? agentTarget
+            : rule?.workspace ?? agentTarget
         let minimum = inventory.windows[id]?.minimum ?? .zero
         let reason = ParkReason.atAdmission(fullscreen: inventory.fullscreen.contains(id), minimized: inventory.isMinimized(id),
                                             appHidden: NSRunningApplication(processIdentifier: pid)?.isHidden == true)
-        let saved = session.savedWorkspace(of: id)
         let placed: Session.Plan? = arrival == .reopened
             ? session.reopen(id, to: workspace, floating: floats, minimum: minimum, parked: reason)
             : session.add(id, to: workspace, at: center, floating: floats, minimum: minimum, parked: reason,
@@ -115,7 +120,11 @@ extension Controller {
         let floating = session.isFloating(id)
         if claimed, let bundleID = app.bundleID {
             agentClaims[bundleID]?.windows.append((id, .now))
-            controllerLog.notice("\(id) of \(app.bundleID ?? "?", privacy: .public), opened by an agent, goes to the agent workspace")
+            let dest = session.workspace(of: id) ?? Session.agent
+            controllerLog.notice("\(id) of \(app.bundleID ?? "?", privacy: .public), opened by an agent, goes to workspace \(dest, privacy: .public)")
+        } else if unprompted {
+            let dest = session.workspace(of: id) ?? Session.agent
+            controllerLog.notice("\(id) of \(app.bundleID ?? "?", privacy: .public), opened with no input of the user's, goes to workspace \(dest, privacy: .public)")
         } else if claim != nil {
             controllerLog.notice("\(id) of \(app.bundleID ?? "?", privacy: .public) was there before an agent's claim, so it stays out of it")
         }
@@ -136,6 +145,21 @@ extension Controller {
         }
         execute(plan, movePointer: movePointer, floatingCheck: floating, popping: atLaunch ? nil : id)
         run(action)
+    }
+
+    /// Displays currently showing a native fullscreen Space or an edge-to-edge fullscreen window,
+    /// avoided when placing automated windows (docs/displays.md).
+    private func busyDisplays() -> Set<DisplayID> {
+        var busy = fullscreenDisplays
+        for (id, row) in inventory.windows where row.orderedIn && row.level == 0 && !hiding.isConcealed(id) {
+            guard let display = session.display(under: row.frame),
+                  let monitor = session.monitors.first(where: { $0.id == display })
+            else { continue }
+            if row.frame.width >= monitor.frame.width - 2 && row.frame.height >= monitor.frame.height - 2 {
+                busy.insert(display)
+            }
+        }
+        return busy
     }
 
     /// Its app can retitle it into a rule on the title (docs/config.md).

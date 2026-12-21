@@ -52,32 +52,6 @@ most 3 times a window in 5 s, then a log line. Floating windows
 keep the sizes their apps give them. Done when the live check on Alarm.com shows no gap
 and the log shows how long the narrow window lasted.
 
-## Decide whether an agent's window on a shown workspace keeps the focus
-
-Steve decided that windows agents, scripts, `open -a` or computer use open never switch a
-display or take focus, and that Kosmos follows Hyprland for his own: a new window a rule
-sends to a hidden workspace shows that workspace and takes focus. Since branch
-`agentfocus` Kosmos follows a report into a hidden workspace only when his own input made
-it, and over any other it keeps its workspaces and keys his window again
-([focus.md](focus.md)). A window such an app keys on a shown workspace still takes the
-keyboard, and the focused display with it when it is on another display, since macOS has
-activated its app. Giving that focus back breaks computer use, which needs its app front
-for each click ([integrations.md](integrations.md)). The choices:
-- Leave it. Agents' apps on shown workspaces take the focus, with no switch and no pointer
-  move, and computer use works on any app a display shows.
-- Give the focus back always. Computer use then fails on every app, as its front app check
-  finds Steve's app after each `open_application`.
-- Give the focus back unless a process posted input in the last few seconds. Kosmos sees
-  computer use's input under its own process (`claude`, or Codex's `ChatGPT Computer Use`).
-  The first `open_application` of a turn comes before any posted input, so it would still
-  lose the focus once.
-- Give the focus back only when the window is on another display than Steve's focus.
-  Computer use then works on the display Steve works on.
-- Also open: an agent's launch of an app with no window on an empty workspace keeps the
-  keys there, as the empty workspace takes any app launched since it was keyed for the
-  user's choice ([focus.md](focus.md)). The same test of the user's input would key the
-  empty workspace's window again.
-
 ## Check the follow of the user's own input live
 
 Kosmos follows a report into a hidden workspace only when the input tap ties it to Steve's

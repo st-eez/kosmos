@@ -150,10 +150,12 @@
   Kosmos keeps its workspaces and requests its intent again, so no key goes to the
   concealed window macOS keyed, and the log says `came with no key or click of the
   user's`. Such a report brings no pointer ([focus-follows-mouse.md](focus-follows-mouse.md)),
-  and neither does an unhide no input of the user's made ([tree.md](tree.md)). A window
-  such an app keys on a shown workspace still becomes the focus, and the focus can move
-  to another display with it. Whether Kosmos gives that focus back waits for Steve
-  ([backlog.md](backlog.md)). Kosmos's own commands, hotkeys and hover focus switch and
+  and neither does an unhide no input of the user's made ([tree.md](tree.md)). On a shown
+  workspace of another display than Steve's focused display, a key report with no input of
+  the user's gives the focus back to the active display as well, so automated windows opened
+  on a free side monitor never pull typing off the focused monitor; on the focused display
+  itself, a window an app keys still takes focus so computer use can act on the screen Steve
+  is working on. Kosmos's own commands, hotkeys and hover focus switch and
   focus directly and pass no such test. The spec's `agent` configs check it (tla/README.md,
   change 27).
   - The input comes from a listen-only tap at the annotated session location

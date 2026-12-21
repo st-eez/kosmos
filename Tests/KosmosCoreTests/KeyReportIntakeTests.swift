@@ -54,6 +54,8 @@ private struct Replay {
     var pickedAway = false
     var pressedJustBefore = false
     var launchedSinceEmptyWorkspaceKeyed: Set<Int32> = []
+    /// Workspaces on another display than the focused display.
+    var otherDisplayWorkspaces: Set<String> = []
     /// Apps whose changes no input of the user's made, as an agent's `open -a` (OwnInput).
     var openedByAgents: Set<Int32> = []
     let log = Log()
@@ -62,7 +64,7 @@ private struct Replay {
         let windows = windows, shown = shown, parked = parked, closedByApp = closedByApp, concealed = concealed
         let conceals = conceals, left = left, log = log, leftButtonDown = leftButtonDown, pickedAway = pickedAway
         let pressedJustBefore = pressedJustBefore, launched = launchedSinceEmptyWorkspaceKeyed
-        let openedByAgents = openedByAgents
+        let otherDisplay = otherDisplayWorkspaces, openedByAgents = openedByAgents
         return KeyReportIntake.Facts(
             workspace: { windows[$0]?.workspace }, isShown: { shown.contains($0) }, isParked: { parked.contains($0) },
             closedByApp: { closedByApp.contains($0) },
@@ -72,6 +74,7 @@ private struct Replay {
             pointer: PointerReadings(focusOnAnotherDisplay: { false }, leftButtonDown: { leftButtonDown },
                                      activation: { (pickedAway ? commandTab : click, onDock: false) }),
             userPressedJustBefore: { pressedJustBefore }, launchedSinceEmptyWorkspaceKeyed: { launched.contains($0) },
+            onFocusedDisplay: { windows[$0].map { !otherDisplay.contains($0.workspace) } ?? true },
             userCause: { app, _ in openedByAgents.contains(app) ? nil : .opener(.key(target: 0), ago: .zero, beforeLaunch: false) },
             note: { log.notes.append($0) })
     }
@@ -566,8 +569,8 @@ private struct Replay {
 }
 
 @Test func anAgentsWindowOnAShownWorkspaceTakesTheFocusAndLeavesThePointer() {
-    // Whether Kosmos gives the focus back here waits for Steve (docs/backlog.md). Steve's
-    // typing elsewhere reads as a Command-Tab to the clock test, and moves the pointer no more.
+    // On the focused display, a window an agent activates still takes focus (leaving the
+    // pointer), so computer use can act on the display Steve works on (docs/focus.md).
     var replay = Replay(windows: [11: ("1", ghostty), 12: ("1", helium)])
     replay.openedByAgents = [helium]
     replay.pickedAway = true
@@ -577,6 +580,33 @@ private struct Replay {
     replay.windows[13] = ("1", helium)
     let admission = replay.admit(13, at: 30)
     #expect(admission.focus == .adopt && !admission.bringsPointer)
+}
+
+@Test func anAgentsWindowOnAnotherShownDisplayGivesFocusBackAndUserInputAdoptsIt() {
+    // A window on another display keyed with no input of the user's does not pull focus off
+    // Steve's active monitor, whether keyed before or after admission (docs/focus.md).
+    var replay = Replay(windows: [11: ("1", ghostty), 50: ("5", preview)], shown: ["1", "5"])
+    replay.otherDisplayWorkspaces = ["5"]
+    replay.openedByAgents = [preview]
+    _ = replay.heard(.window(11), from: ghostty, at: -100)
+    // Keyed after admission.
+    #expect(replay.heard(.window(50), from: preview, at: 10) == .requestFocus(retry: false))
+    #expect(replay.intent == .window(11))
+    // Keyed before admission.
+    #expect(replay.heard(.window(51), from: preview, at: 20) == .none)
+    replay.windows[51] = ("5", preview)
+    let admission = replay.admit(51, at: 30)
+    #expect(admission.focus == .none && !admission.bringsPointer)
+    #expect(replay.placed(51) == .requestFocus(retry: false))
+    #expect(replay.intent == .window(11))
+    let refused = replay.log.notes.compactMap { note -> KeyWindow? in
+        if case .notTheUsers(let report) = note { report.key } else { nil }
+    }
+    #expect(refused == [.window(50), .window(51)])
+    // The user's own click or Command-Tab on that other display still adopts normally.
+    replay.openedByAgents = []
+    #expect(replay.heard(.window(50), from: preview, at: 40) == .adopt(50, bringsPointer: false))
+    #expect(replay.intent == .window(50))
 }
 
 @Test func aReportBeforeTheAdmissionsConcealLandsIsFollowedAtOnceAndOneAfterAsACommandTab() {
