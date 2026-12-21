@@ -512,19 +512,22 @@ private func session(_ names: [String] = ["1", "2", "3"]) -> Session {
     #expect(s.focusOnUnhide([1, 2], keyed: nil, fallback: 1, front: true, byUser: true) == .follow(1))
 }
 
-@Test func anUnhideNoInputOfTheUsersFrontedShowsNoHiddenWorkspace() {
-    // `open -a` on a hidden app unhides and fronts it. Its window on a shown workspace is
-    // followed with no switch, and one on a hidden workspace leaves Kosmos's focus where it was.
+@Test func anUnhideNoInputOfTheUsersFrontedShowsNoHiddenWorkspaceOrOtherDisplay() {
+    // `open -a` on a hidden app unhides and fronts it. Its window on the focused display is
+    // followed, while one on a hidden workspace or another display leaves focus where it was.
     var s = Desk.session()
     _ = s.add(1, to: "1")
+    _ = s.add(4, to: "1")
     _ = s.add(2, to: "5")
     _ = s.add(3, to: "6")
     _ = s.adopt(1)
     #expect(s.isShown("5") && !s.isShown("6"))
-    _ = s.park([2, 3], because: .appHidden)
-    #expect(s.focusOnUnhide([2, 3], keyed: 3, fallback: 2, front: true, byUser: false) == .reassert)
-    #expect(s.focusOnUnhide([2, 3], keyed: 2, fallback: 3, front: true, byUser: false) == .follow(2))
-    #expect(s.focusOnUnhide([2, 3], keyed: 3, fallback: 2, front: true, byUser: true) == .follow(3))
+    _ = s.park([2, 3, 4], because: .appHidden)
+    #expect(s.focusOnUnhide([2, 3, 4], keyed: 3, fallback: 2, front: true, byUser: false) == .reassert)
+    #expect(s.focusOnUnhide([2, 3, 4], keyed: 2, fallback: 3, front: true, byUser: false) == .reassert)
+    #expect(s.focusOnUnhide([2, 3, 4], keyed: 4, fallback: 2, front: true, byUser: false) == .follow(4))
+    #expect(s.focusOnUnhide([2, 3, 4], keyed: 2, fallback: 3, front: true, byUser: true) == .follow(2))
+    #expect(s.focusOnUnhide([2, 3, 4], keyed: 3, fallback: 2, front: true, byUser: true) == .follow(3))
     var plan = s.unpark([2, 3], follow: nil)
     plan.focus = s.intent
     #expect(s.focused == 1 && s.focusedWorkspace == "1" && s.isShown("5") && !s.isShown("6"))

@@ -95,7 +95,9 @@ extension Controller {
         let claim = fresh ? app.bundleID.flatMap { agentClaims[$0]?.running(at: .now) } : nil
         let claimed = claim?.takes(id, reopened: arrival == .reopened) == true
         let unprompted = fresh && !claimed && rule?.workspace == nil && userCause(of: pid, at: .now) == nil
-        let agentTarget = (claimed || unprompted) ? session.agentTarget(busyDisplays: busyDisplays()) : nil
+        let agentTarget = (claimed || unprompted)
+            ? session.agentTarget(preferring: claimed ? claim?.workspace : nil, busyDisplays: busyDisplays())
+            : nil
         let workspace = arrival == .detached ? nil
             : claimed ? agentTarget
             : rule?.workspace ?? agentTarget
@@ -147,11 +149,11 @@ extension Controller {
         run(action)
     }
 
-    /// Displays currently showing a native fullscreen Space or an edge-to-edge fullscreen window,
-    /// avoided when placing automated windows (docs/displays.md).
-    private func busyDisplays() -> Set<DisplayID> {
+    /// Displays currently showing a native fullscreen Space or an untiled edge-to-edge fullscreen
+    /// window, avoided when placing automated windows (docs/displays.md).
+    func busyDisplays() -> Set<DisplayID> {
         var busy = fullscreenDisplays
-        for (id, row) in inventory.windows where row.orderedIn && row.level == 0 && !hiding.isConcealed(id) {
+        for (id, row) in inventory.windows where row.orderedIn && row.level == 0 && !hiding.isConcealed(id) && session.tile(of: id) == nil {
             guard let display = session.display(under: row.frame),
                   let monitor = session.monitors.first(where: { $0.id == display })
             else { continue }
@@ -383,9 +385,9 @@ extension Controller {
         case .minimized(let id, true):
             depart([id], because: .minimized)
         case .minimized(let id, false):
-            // An agent's window comes back on the agent workspace and takes no display, unless
-            // the user's own input brought it back (docs/displays.md).
-            let follow = session.workspace(of: id) != Session.agent
+            // Without user input, an unminimized window on a hidden workspace or another display
+            // returns without stealing focus from the active display (docs/focus.md).
+            let follow = session.isOnFocusedDisplay(id)
                 || owner[id].map { userCause(of: $0, at: report.received) != nil } == true
             returned([id], follow: follow ? id : nil, reassert: !follow, at: report.received)
         case .frameApplied(let id, let target, let readBack):

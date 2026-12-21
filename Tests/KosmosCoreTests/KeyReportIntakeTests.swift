@@ -609,6 +609,25 @@ private struct Replay {
     #expect(replay.intent == .window(50))
 }
 
+@Test func anAgentsWindowOnAnotherShownDisplayStopsRetryingOnMissAccept() {
+    // An app has window 11 on the focused display and window 50 on another shown display.
+    // Window 50 reports key without user input -> Kosmos requests 11; when 50 repeats twice
+    // (Miss.retry then Miss.accept), Miss.accept must terminate with .none instead of looping.
+    var replay = Replay(windows: [11: ("1", preview), 50: ("5", preview)], shown: ["1", "5"])
+    replay.otherDisplayWorkspaces = ["5"]
+    replay.openedByAgents = [preview]
+    _ = replay.heard(.window(11), from: preview, at: -100)
+    // Initial non-user activation of 50 -> reassert 11.
+    #expect(replay.heard(.window(50), from: preview, at: 10) == .requestFocus(retry: false))
+    replay.requested(.window(11), app: preview, at: 15)
+    // First repeat of 50 while 11 is requested -> Miss.retry.
+    #expect(replay.heard(.window(50), from: preview, at: 20) == .requestFocus(retry: true))
+    replay.requested(.window(11), app: preview, at: 25)
+    // Second repeat of 50 -> Miss.accept -> must stop with .none (never emit .requestFocus again).
+    #expect(replay.heard(.window(50), from: preview, at: 30) == .none)
+    #expect(replay.intent == .window(11))
+}
+
 @Test func aReportBeforeTheAdmissionsConcealLandsIsFollowedAtOnceAndOneAfterAsACommandTab() {
     var replay = Replay(windows: [80: ("8", claude), 70: ("4", chrome), 71: ("4", chrome)], shown: ["1", "8"])
     _ = replay.heard(.window(80), from: claude, at: -100)

@@ -113,6 +113,11 @@ public struct Session: Sendable {
 
     public var focusedDisplay: DisplayID { displayShowing(focusedWorkspace)! }
 
+    /// Whether `window`'s workspace is currently shown on the focused display.
+    public func isOnFocusedDisplay(_ window: WindowID) -> Bool {
+        home[window].map { isShown($0) && monitor(of: $0).id == focusedDisplay } == true
+    }
+
     func displayShowing(_ name: String) -> DisplayID? { shown.first { $0.value == name }?.key }
 
     func workspace(at point: CGPoint) -> String? {
@@ -406,13 +411,14 @@ public struct Session: Sendable {
     /// one follows by its own return, and a fullscreen one keeps macOS on its Space. It stays
     /// too when the app is not the front process: an unhide that fronts nothing, as a
     /// script's or computer use's, or Show All. An unhide no input of the user's fronted, as
-    /// `open -a` on a hidden app, is followed only onto a shown workspace (docs/tree.md).
+    /// `open -a` on a hidden app, is followed only on the focused display (docs/tree.md,
+    /// docs/focus.md).
     public func focusOnUnhide(_ windows: [WindowID], keyed: WindowID?, fallback: WindowID?, front: Bool,
                               byUser: Bool) -> UnhideFocus {
         guard front else { return .stays }
         let window: WindowID? = if let keyed, home[keyed] != nil { windows.contains(keyed) ? keyed : nil } else { fallback }
         guard let window else { return .stays }
-        return byUser || home[window].map(isShown) == true ? .follow(window) : .reassert
+        return byUser || isOnFocusedDisplay(window) ? .follow(window) : .reassert
     }
 
     public func isParked(_ window: WindowID) -> Bool {

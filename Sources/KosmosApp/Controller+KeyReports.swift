@@ -35,10 +35,7 @@ extension Controller {
             launchedSinceEmptyWorkspaceKeyed: {
                 NSRunningApplication(processIdentifier: $0)?.launchDate.map { $0 > self.emptyWorkspaceKeyed } == true
             },
-            onFocusedDisplay: { id in
-                guard let name = self.session.workspace(of: id) else { return true }
-                return self.session.monitor(of: name).id == self.session.focusedDisplay
-            },
+            onFocusedDisplay: { self.session.isOnFocusedDisplay($0) },
             userCause: { self.userCause(of: $0, at: $1) },
             note: { self.log($0) })
     }

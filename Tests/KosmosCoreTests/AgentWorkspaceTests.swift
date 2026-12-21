@@ -213,12 +213,26 @@ import Testing
     // Focused on main ("1"); left shows "5" (empty) and built-in shows "8" (1 window) -> picks "5".
     _ = s.add(80, to: "8")
     #expect(s.agentTarget() == "5")
-    // Fullscreen video on left -> skips left and picks built-in ("8").
-    #expect(s.agentTarget(busyDisplays: [Desk.left.id]) == "8")
+    // Pinned claim preference keeps multiple windows of one open on the same free display.
+    _ = s.add(50, to: "5")
+    #expect(s.agentTarget(preferring: "5") == "5")
+    // Fullscreen video on left (native Space via busyDisplays) -> skips left and picks built-in ("8").
+    #expect(s.agentTarget(preferring: "5", busyDisplays: [Desk.left.id]) == "8")
+    // Kosmos fullscreen (`alt-f`, Command.fullscreen) on left -> skips left and picks built-in ("8").
+    _ = s.perform(.focusMonitor(.direction(.left), wrapAround: false))
+    _ = s.perform(.fullscreen)
+    _ = s.perform(.focusMonitor(.direction(.right), wrapAround: false))
+    #expect(s.focusedWorkspace == "1")
+    #expect(s.agentTarget() == "8")
+    #expect(s.agentTarget(preferring: "5") == "8")
+    // Exit Kosmos fullscreen on left.
+    _ = s.perform(.focusMonitor(.direction(.left), wrapAround: false))
+    _ = s.perform(.fullscreen)
+    _ = s.perform(.focusMonitor(.direction(.right), wrapAround: false))
     // Both non-focused displays busy -> falls back to hidden agent workspace.
     #expect(s.agentTarget(busyDisplays: [Desk.left.id, Desk.builtIn.id]) == Session.agent)
     // Fewest windows wins when every free display has windows.
-    _ = s.add(50, to: "5"); _ = s.add(51, to: "5")
+    _ = s.add(51, to: "5")
     #expect(s.agentTarget() == "8")
     // Single-display laptop profile -> falls back to hidden agent workspace.
     let laptop = Session(names: ["1", "2"], display: CGRect(x: 0, y: 0, width: 1728, height: 1117))

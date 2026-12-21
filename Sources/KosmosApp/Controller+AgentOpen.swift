@@ -4,7 +4,9 @@ import KosmosIPC
 
 extension Controller {
     func claim(_ app: String) {
-        agentClaims[app] = AgentClaim(over: agentClaims[app], before: Set(inventory.windows.keys), at: .now)
+        let workspace = session.agentTarget(busyDisplays: busyDisplays())
+        agentClaims[app] = AgentClaim(over: agentClaims[app], before: Set(inventory.windows.keys),
+                                      workspace: workspace, at: .now)
     }
 
     /// `kosmos open`'s request once `open` returns, `elapsed` after its claim: where what it
@@ -27,8 +29,8 @@ extension Controller {
         let name = NSRunningApplication.runningApplications(withBundleIdentifier: app).first?.localizedName ?? app
         let opened = mine()
         if !opened.isEmpty {
-            let workspace = session.workspace(of: opened[0]) ?? Session.agent
-            return Response(stdout: AgentOpenReport.new(app: name, windows: opened, workspace: workspace).sentence)
+            let landed = opened.map { AgentOpenReport.Landed(window: $0, workspace: session.workspace(of: $0) ?? Session.agent) }
+            return Response(stdout: AgentOpenReport.new(app: name, windows: landed).sentence)
         }
         // A tab its group does not show has an owner and no workspace (docs/tree.md).
         let had = owner.keys.filter { id in

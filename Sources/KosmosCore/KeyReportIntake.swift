@@ -363,10 +363,11 @@ public struct KeyReportIntake: Sendable {
             return .requestFocus(retry: report.miss == .retry)
         case .adopt(let window):
             // A window on another display keyed with no input of the user's does not pull focus
-            // off the user's active display (docs/focus.md).
+            // off the user's active display (docs/focus.md). On Miss.accept the retry already
+            // missed twice, so stop instead of looping into the kill switch.
             if !facts.onFocusedDisplay(window), facts.userCause(report.reporter, report.received) == nil {
                 facts.note(.notTheUsers(report))
-                return .requestFocus(retry: false)
+                return report.miss == .accept ? .none : .requestFocus(retry: false)
             }
             return .adopt(window, bringsPointer: bringsPointer(report, facts))
         case .follow(let window):

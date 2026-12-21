@@ -6,15 +6,21 @@ extension Session {
     public static let agent = "agent"
 
     /// Where a window opened without user input lands (docs/displays.md): prefers a shown
-    /// workspace on a non-focused, non-busy display (empty first, then fewest windows), falling
+    /// workspace on a non-focused, non-busy display without a Kosmos fullscreen window (keeping
+    /// `preferring` when it still qualifies, else empty first, then fewest windows), falling
     /// back to the hidden `agent` workspace when every other display is focused or busy (such
     /// as fullscreen video, or a single-display layout).
-    public func agentTarget(busyDisplays: Set<DisplayID> = []) -> String {
+    public func agentTarget(preferring: String? = nil, busyDisplays: Set<DisplayID> = []) -> String {
+        if preferring == Self.agent { return Self.agent }
         let candidates: [(workspace: String, count: Int)] = monitors.compactMap { monitor in
             guard monitor.id != focusedDisplay, !busyDisplays.contains(monitor.id),
-                  let name = shown[monitor.id]
+                  let name = shown[monitor.id],
+                  workspaces[name]?.fullscreenWindow == nil
             else { return nil }
             return (name, windows(of: name).count)
+        }
+        if let preferring, candidates.contains(where: { $0.workspace == preferring }) {
+            return preferring
         }
         return candidates.min { $0.count < $1.count }?.workspace ?? Self.agent
     }

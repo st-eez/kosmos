@@ -52,6 +52,13 @@ most 3 times a window in 5 s, then a log line. Floating windows
 keep the sizes their apps give them. Done when the live check on Alarm.com shows no gap
 and the log shows how long the narrow window lasted.
 
+## Keep an agent's windowless launch from holding keys on an empty workspace
+
+An agent's launch of an app with no window on an empty workspace still keeps the keys there,
+because `KeyReportIntake` treats any app launched since the empty workspace was keyed as the
+user's choice ([focus.md](focus.md)). Checking `userCause` there would key the empty
+workspace's window again.
+
 ## Check the follow of the user's own input live
 
 Kosmos follows a report into a hidden workspace only when the input tap ties it to Steve's
