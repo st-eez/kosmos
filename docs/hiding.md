@@ -67,14 +67,27 @@ implemented in `Peeks` (`KosmosCore`) and `Controller+Peek.swift`:
   same app minimized. Its change events remain ignored as a concealed window's
   ([geometry.md](geometry.md)) and `FrameLedger` tracks both writes as Kosmos's own;
 - waits 160 ms (`Peeks.settle`) for the app to draw, then lets the command run (up to the
-  10 s `Peeks.timeout`);
-- when the command ends (or ends early due to a workspace switch showing it, display
+  10 s `Peeks.timeout`). Because a peek keeps only one column of points on screen, it
+  supports captures only; pixel clicks require a shown workspace;
+- when the command finishes or ends early (due to a workspace switch showing it, display
   relayout/reload/profile/wake, close, deselected tab, lock, sleep, display change, quit,
-  client disconnect, or timeout), `endPeek` clears `peeking.revealedWindow`, queues a
-  batch (`BatchOrder.addSent(hide: [peek.window])`), calls `Hiding.apply` with
-  focus-before-conceal to conceal it again, and writes its rest frame back via
-  `PeekFrames` (owed until `sendWrites` hands it over unlocked). Any newer relayout target
-  for that window waits for the peek to end and replaces `rest`.
+  client disconnect, or timeout), `Peeks.end` undoes only what the peek's phase and
+  outcome require:
+  - **Waiting (`.waiting`):** does nothing (`conceal: false, rest: nil`).
+  - **Moving (`.moving`):** writes only the rest frame back (`conceal: false, rest: peek.rest`).
+  - **Revealed (`.revealing`, `.settling`, `.running`):** `endPeek` clears
+    `peeking.revealedWindow`, queues `BatchOrder.addSent(hide: [peek.window])`, calls
+    `Hiding.apply` with focus-before-conceal to conceal it again, and writes its rest
+    frame back via `PeekFrames` (owed until `sendWrites` hands it over unlocked). If a
+    workspace switch now shows the window's workspace, `concealDemands()` wants it
+    visible, so `Hiding.apply` leaves it revealed while the switch waits for the
+    rest-frame write to land. Any newer relayout target for that window waits for the
+    peek to end and replaces `rest`.
+  - **Closed (`.closed`):** does nothing (`conceal: false, rest: nil`).
+  - **Deselected tab (`.replaced`):** does not conceal the deselected tab again
+    (`conceal: false`); if the peek had moved past `.waiting`, `PeekFrames.replaced`
+    transfers the owed rest frame to the replacing tab so a floating tab group does not
+    show at the display edge when its workspace later shows.
 - A peek keys, raises, and focuses nothing, and moves neither the pointer nor a workspace.
   One notice-level line logs each (`peek of ...`).
 - Ceilings: a quit or crash during a peek leaves the window at its edge frame, where

@@ -50,7 +50,8 @@
     follows its key window into a hidden workspace ([focus.md](focus.md)). Before that, at
     09:22:14.9 it opened Claude, and Kosmos switched the main panel to workspace 1. A
     concealed window is hidden with its app or minimized ([hiding.md](hiding.md)),
-    so computer use cannot capture or click it while hidden without `kosmos peek`, and
+    so computer use cannot capture or click it while hidden (`kosmos peek` supports
+    captures only; pixel clicks require a shown workspace), and
     Kosmos's request of its own focus fails computer use's front app check. To drive an
     app on a hidden workspace, the agent runs `kosmos workspace N` first, a command
     Kosmos carries out as any other. An app on a shown workspace stays front and works.

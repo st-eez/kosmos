@@ -76,9 +76,10 @@
     the display that shows it at the floating check after the switch, as any floating
     window does (below).
   - While no display shows `agent`, its windows are concealed through hybrid hiding
-    (whole-app `hide()` or `AXMinimized`, [hiding.md](hiding.md)). Agents capture or
-    interact with concealed windows through `kosmos peek <id> -- <command>`, or target a
-    free shown non-focused display where windows remain visible without a peek.
+    (whole-app `hide()` or `AXMinimized`, [hiding.md](hiding.md)). Agents capture
+    concealed windows through `kosmos peek <id> -- <command>`; for pixel clicks or
+    interactive driving, target a shown workspace on a free non-focused display (or switch
+    to `agent`) where windows remain visible without a peek.
   - Agents' windows reach a workspace out of the user's way (`Session.agentTarget`):
     preferring a shown workspace on a non-focused, non-fullscreen display (empty first, then
     fewest windows), and falling back to the hidden `agent` workspace when every other
