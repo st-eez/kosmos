@@ -213,8 +213,7 @@
   response of its own, with the resync below. Each notification logs the gap since the
   one before, and each response whether the display set, the display frames or only the
   visible area changed. Hotplug bursts in that log set the wait, or show that a change of
-  the visible area alone needs no resync of every frame.
-  Slides end at each change, before the wait ([geometry.md](geometry.md)). Kosmos reads
+  the visible area alone needs no resync of every frame. Kosmos reads
   the displays, resolves the profile again, which ends a forced one, and arranges the
   workspaces:
   - the focused workspace keeps the focus, on its display;
@@ -345,7 +344,7 @@
     ([config.md](config.md));
   - whether a concealed window kept in another display's ordinary Space moves with its
     frame when revealed there;
-  - how many notifications a hotplug posts, and whether the holding Space survives one;
+  - how many notifications a hotplug posts;
   - whether WindowServer reports a dragged window's moves while the left button is still
     down, which lifting a dragged tiled window, undoing a tile's resize by its edges and
     rebinding a dragged floating window need;

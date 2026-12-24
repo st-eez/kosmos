@@ -65,8 +65,8 @@
     read reports it: a window opened inside the front app has only its notification
     (tla/README.md, change 22, `split-open-readfollows`). An agent, a script or `open -a`
     reaches one too, and Kosmos follows only a report the user's own input made (below). Whether the window
-    was hidden is judged at the report's stamp: the bridge queue notes when it sends each
-    window's conceal and reveal, because a switch can reveal or conceal the window before
+    was hidden is judged at the report's stamp: `Hiding` records when it starts each
+    window's conceal and reveal (`ConcealHistory`), because a switch can reveal or conceal the window before
     the report is classified (change 19). Only each window's last change is kept: a report
     is classified within milliseconds of its stamp. That excludes the report right
     after the key window left, when it closed or minimized or its app hid. macOS then keys
@@ -392,8 +392,7 @@
 - The focus queue never names a concealed window (tla/Kosmos.tla, ExecFocus). A request for
   a window Hiding held concealed when the request was made still supersedes older requests,
   and then keys nothing; the switch that reveals the window requests focus once its
-  confirmation shows the reveal. The concealment is the one known on the main actor at the request,
-  since Hiding's ledger lives on the bridge queue.
+  reveal completes. The concealment is read directly from `Hiding` on the main actor.
 - When a newer command for another workspace is already queued, the older one lays out but
   doesn't focus.
 - A switch that shows nothing and asks for no focus, as the conceal of a new window on a

@@ -70,6 +70,11 @@ public struct OwnInput: Sendable {
     private var keys: [UInt64: (at: ContinuousClock.Instant, reachedApp: Bool)] = [:]
     /// Stamps of Carbon hotkeys handled by Kosmos itself (not a launcher like Raycast).
     private var ownHotkeys: [ContinuousClock.Instant] = []
+    /// Modifiers currently held by the user (source pid 0).
+    private var currentModifiers: KeyCombo.Modifiers = []
+    /// Modifiers belonging to a Kosmos-handled hotkey chord whose release events must not
+    /// count as user presses authorizing a hide-fallback focus change.
+    private var suppressingModifiers: KeyCombo.Modifiers = []
     private var heard = false
 
     public init() {}
@@ -78,6 +83,7 @@ public struct OwnInput: Sendable {
     public mutating func heardKey(from source: Int32, target: Int32, event: UInt64, at stamp: ContinuousClock.Instant) {
         heard = true
         guard source == 0 else { return }
+        suppressingModifiers = []
         add(.key(target: target), at: stamp)
         note(event, at: stamp, reachedApp: true)
     }
@@ -92,20 +98,34 @@ public struct OwnInput: Sendable {
     public mutating func heardClick(from source: Int32, target: Int32, at stamp: ContinuousClock.Instant) {
         heard = true
         guard source == 0 else { return }
+        suppressingModifiers = []
         add(.click(target: target), at: stamp)
     }
 
-    public mutating func heardModifiers(from source: Int32, target: Int32, at stamp: ContinuousClock.Instant) {
+    public mutating func heardModifiers(from source: Int32, target: Int32,
+                                        modifiers: KeyCombo.Modifiers? = nil,
+                                        at stamp: ContinuousClock.Instant) {
         heard = true
         guard source == 0 else { return }
+        if let modifiers {
+            currentModifiers = modifiers
+            if !suppressingModifiers.isEmpty {
+                if modifiers.isSubset(of: suppressingModifiers) {
+                    suppressingModifiers = modifiers
+                    return
+                }
+                suppressingModifiers = []
+            }
+        }
         add(.key(target: target), at: stamp)
     }
 
-    /// Records a hotkey that Kosmos itself handled so it is not mistaken for a third-party
-    /// launcher hotkey that activates another app.
+    /// Records a hotkey that Kosmos itself handled so neither its keyDown nor the release of
+    /// its held modifier chord is mistaken for user input activating another app.
     public mutating func heardOwnHotkey(at stamp: ContinuousClock.Instant) {
         ownHotkeys.removeAll { stamp - $0 > Self.kept }
         ownHotkeys.append(stamp)
+        if !currentModifiers.isEmpty { suppressingModifiers = currentModifiers }
     }
 
     /// The user's last key down, a hotkey's included, for the Command-Tab test

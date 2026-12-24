@@ -13,11 +13,9 @@
   assumed that size had landed. Read the frame back once after each window's write, and
   report it at once; the writes a worker drops go in one report before it makes the rest.
   An app's writes run one after another, 7.6 ms each at the median and 186 ms at p99 in
-  3,177 writes of September 25 and 26, 2026 (live log), and a window's slide lands, and a
-  batch that reveals a window that does not slide goes, only once its read back comes
-  ([hiding.md](hiding.md)), so a read back reported after the app's last write waited for
-  all of them.
-  `script/bench-relayout.sh` has not measured how much earlier slides land.
+  3,177 writes of September 25 and 26, 2026 (live log), and a batch that reveals a window
+  waits until its read back comes ([hiding.md](hiding.md)), so a read back reported after
+  the app's last write waited for all of them.
 - AppKit ignores a shrink that leaves a window's bottom within 25 pt of a display edge
   that another display adjoins, while the bottom is at or past that edge. A window moved
   at its old height from the built-in display up to the panel above it hangs past the
@@ -199,8 +197,7 @@
   of size writes after a move to another display (above). A reveal judges each window it
   shows by where its row or newest write has it, since the ledger takes a size kept
   smaller while hidden for rounding and would skip the write. A window seen below its
-  minimum loses it first, and the relayout's write goes in place of the rewrite. A rewrite
-  during a slide goes to the slide's own frame, so the slide follows it.
+  minimum loses it first, and the relayout's write goes in place of the rewrite.
   - After 3 rewrites in 5 s the log has one notice, `<id> stayed smaller than its tile`,
     and the window keeps its size until its tile changes, since a window its app holds
     smaller, by a maximum size or by rounding to a cell, would be written without end.
@@ -285,11 +282,15 @@
   fails, has none of its windows managed, where before it was managed without
   notifications. None has been seen; the log after the launch retries names the failing
   step.
-- Slides were removed when macOS 27.3 disabled private bridged Space transforms
-  ([hiding.md](hiding.md)). Window relayouts and workspace switches now jump directly to
-  their target frames, and `animations` in config defaults to `false` (setting
-  `animations = true` shows a status-menu note that slide animations are unavailable).
-  The previous slide design (`Slides.swift`, `KosmosCore/Slide.swift`) eased relayouts over
+## Historical slide design (removed on macOS 27.3+)
+
+Slides were removed when macOS 27.3 disabled private bridged Space transforms
+([hiding.md](hiding.md)). Window relayouts and workspace switches now jump directly to
+their target frames, and `animations` in config defaults to `false` (setting
+`animations = true` shows a status-menu note that slide animations are unavailable).
+Everything below preserves the removed slide design and measurements for reference only.
+
+- The previous slide design (`Slides.swift`, `KosmosCore/Slide.swift`) eased relayouts over
   0.38 s along easeOutQuint, cubic-bezier(0.23, 1, 0.32, 1), and popped new windows in from
   87% of their size about their center and alpha 0 over 0.41 s, using a bridged Space pool
   at level 1:

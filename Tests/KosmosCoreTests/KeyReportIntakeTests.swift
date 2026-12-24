@@ -852,3 +852,81 @@ private struct Replay {
         #expect(fresh.heard(.window(465), from: helium, at: 80) == .adopt(465, bringsPointer: false))
     }
 }
+
+@Test func releasingModifierOfKosmossOwnHotkeyDoesNotAuthorizeHideFallbackWhileCmdTabStillWorks() {
+    // End-to-end with real OwnInput (no mocked causes): Alt-0 switches display 3 to empty ws 0,
+    // conceal starts at 40 ms, Alt is released at 50 ms (addressed to Kosmos or Helium), and
+    // macOS activates Helium or Finder at 60 ms.
+    let dock: Int32 = 999
+    let regularApps: Set<Int32> = [helium, preview, finder]
+
+    func eval(ownInput: OwnInput, app: Int32, at stamp: ContinuousClock.Instant) -> OwnInput.Cause? {
+        ownInput.cause(at: stamp, launched: nil, listening: true, now: stamp + .milliseconds(20)) { target in
+            if target == app { return .app }
+            return regularApps.contains(target) ? .otherApp : .notRegular
+        }
+    }
+
+    func makeFacts(ownInput: OwnInput, intent: KeyWindow = .noWindow, concealStart: ContinuousClock.Instant?) -> KeyReportIntake.Facts {
+        let windows: [WindowID: (String, Int32)] = [465: ("2", helium), 1283: ("9", preview)]
+        let shown: Set<String> = ["2", "0"]
+        return KeyReportIntake.Facts(
+            workspace: { windows[$0]?.0 }, isShown: { shown.contains($0) }, isParked: { _ in false },
+            closedByApp: { _ in false }, wasConcealed: { id, _ in id == 1283 },
+            leftScreen: { _ in false }, app: { windows[$0]?.1 },
+            intent: intent, locked: false, recovered: false, mouseFollowsFocus: false,
+            pointer: PointerReadings(focusOnAnotherDisplay: { false }, leftButtonDown: { false },
+                                     activation: { (click, onDock: false) }),
+            userPressedJustBefore: { true }, launchedSinceEmptyWorkspaceKeyed: { _ in false },
+            onFocusedDisplay: { windows[$0]?.0 != "2" },
+            concealFallbackStart: { _ in concealStart },
+            userCause: { app, stamp in eval(ownInput: ownInput, app: app, at: stamp) },
+            note: { _ in }
+        )
+    }
+
+    func runScenario(altReleaseTarget: Int32?, reportKey: KeyWindow, reportApp: Int32,
+                     extraModifiers: KeyCombo.Modifiers = []) -> KeyReportIntake.Action {
+        var input = OwnInput()
+        input.heardModifiers(from: 0, target: preview, modifiers: KeyCombo.Modifiers.alt.union(extraModifiers), at: ms(0))
+        input.heardSessionKey(from: 0, event: 1, at: ms(5))
+        input.heardOwnHotkey(at: ms(8))
+        if let target = altReleaseTarget {
+            if !extraModifiers.isEmpty {
+                input.heardModifiers(from: 0, target: target, modifiers: [.alt], at: ms(45))
+            }
+            input.heardModifiers(from: 0, target: target, modifiers: [], at: ms(50))
+        }
+        var intake = KeyReportIntake(ownApp: kosmos)
+        var reports = FocusReports()
+        var misses = FocusMisses()
+        reports.commandExecuted(receivedAt: ms(8))
+        let facts = makeFacts(ownInput: input, concealStart: ms(40))
+        return intake.heard(reportKey, from: reportApp, receivedAt: ms(60), activationRead: false,
+                            facts: facts, reports: &reports, misses: &misses)
+    }
+
+    // Releasing Alt to Kosmos or directly to Helium after conceal starts must NOT adopt Helium.
+    #expect(runScenario(altReleaseTarget: kosmos, reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
+    #expect(runScenario(altReleaseTarget: helium, reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
+    // Multi-modifier Kosmos chord (Alt+Shift) releasing Shift then Alt must also stay rejected.
+    #expect(runScenario(altReleaseTarget: kosmos, reportKey: .window(465), reportApp: helium, extraModifiers: [.shift]) == .requestFocus(retry: false))
+    // Releasing Alt to Kosmos must NOT leave Finder in front on an empty workspace.
+    #expect(runScenario(altReleaseTarget: kosmos, reportKey: .noWindow, reportApp: finder) == .keyEmptyWorkspaceAgain(app: finder))
+
+    // Real Cmd-Tab (Cmd down, Tab, Cmd release addressed to Dock) AFTER conceal starts MUST still adopt Helium.
+    var cmdTabInput = OwnInput()
+    cmdTabInput.heardModifiers(from: 0, target: preview, modifiers: [.alt], at: ms(0))
+    cmdTabInput.heardSessionKey(from: 0, event: 1, at: ms(5))
+    cmdTabInput.heardOwnHotkey(at: ms(8))
+    cmdTabInput.heardModifiers(from: 0, target: kosmos, modifiers: [], at: ms(20))
+    cmdTabInput.heardModifiers(from: 0, target: dock, modifiers: [.cmd], at: ms(45))
+    cmdTabInput.heardModifiers(from: 0, target: dock, modifiers: [], at: ms(55))
+    var intake = KeyReportIntake(ownApp: kosmos)
+    var reports = FocusReports()
+    var misses = FocusMisses()
+    reports.commandExecuted(receivedAt: ms(8))
+    let facts = makeFacts(ownInput: cmdTabInput, concealStart: ms(40))
+    #expect(intake.heard(.window(465), from: helium, receivedAt: ms(65), activationRead: false,
+                         facts: facts, reports: &reports, misses: &misses) == .adopt(465, bringsPointer: false))
+}

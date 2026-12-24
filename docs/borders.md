@@ -2,12 +2,8 @@
 
 Kosmos draws a border around each tiled and floating window on screen, as Omarchy's
 Hyprland does, in place of JankyBorders. JankyBorders runs in a process of its own and
-draws from WindowServer's events, so it knows nothing of workspaces, concealment or slides.
-In Steve's trial of the slide on 2026-09-25, its border scaled with the sliding window,
-whose Space it copies its border into, and near a display's edge the border showed on the
-neighbouring display, drawn at the window's frame while the slide showed the window
-elsewhere. Kosmos knows each window's frame, focus, workspace, concealment and fullscreen
-state, and during a slide the frame the slide shows the window at.
+draws from WindowServer's events, so it knows nothing of workspaces or concealment.
+Kosmos knows each window's frame, focus, workspace, concealment and fullscreen state.
 
 - The config's `borders` key turns borders on and off and sets their width and colors
   ([config.md](config.md)). The focused window's color defaults to the macOS accent,
@@ -81,8 +77,7 @@ state, and during a slide the frame the slide shows the window at.
   width, concentric, as a layer's border draws its inner edge at the corner radius less
   the border's width (an offscreen render on macOS 27). Only the inventory's reads take
   the radius: it took a read of 2 windows' rows from 0.0138 and 0.0140 ms to 0.0152 and
-  0.0155 ms at the median in two runs of the probe on 2026-09-25, and Slides' poll reads
-  rows every 100 µs while a write lands. A titled window's corners are rounded 16 points
+  0.0155 ms at the median in two runs of the probe on 2026-09-25. A titled window's corners are rounded 16 points
   on macOS 27 (26A428, `kosmos-probe borders`), and a square window gets a square border.
   JankyBorders' `style=round` and `hidpi=off` have no key: the corners always follow the
   window's, and Core Animation draws at the display's resolution. Its square style is left
@@ -96,8 +91,7 @@ state, and during a slide the frame the slide shows the window at.
   backing store: a border around 1200 by 800 points added nothing to the probe's memory
   footprint. A border hidden is ordered out and goes to its display's pool, and the next
   window bordered on that display reuses it, so each of Steve's displays keeps one border
-  window, which moves from window to window with the focus. A slide across displays holds
-  one on each display it crosses until it ends (below). A display that goes keeps its pool,
+  window, which moves from window to window with the focus. A display that goes keeps its pool,
   ordered out, for its return.
 - The border is ordered directly below its window with `NSWindow.order(_:relativeTo:)`,
   which takes another app's window, so the window is topmost over its whole frame and a
@@ -137,7 +131,7 @@ state, and during a slide the frame the slide shows the window at.
   blinked as the focus moved, since each focus move takes the border window from its
   display's pool for the newly focused window. So Kosmos orders a border in at once, and
   holds it ordered out until its move is sent only on a display that may show a native
-  fullscreen Space, as slides judge it ([geometry.md](geometry.md)): a display that holds
+  fullscreen Space (`Controller.fullscreenDisplays`): a display that holds
   a window parked in native fullscreen, unless it holds the key window while no fullscreen
   Space shows. The ceiling: a fullscreen Space of an app Kosmos does not manage goes
   unseen, and a border shown on its display draws on the app until the move lands. Reading
@@ -156,11 +150,9 @@ state, and during a slide the frame the slide shows the window at.
   moved to S, ordered below T", and its other cases say whether a frame set after the move
   does too and whether a window needs its first order-in before a move. It needs a second
   ordinary Space on the built-in display or the leftmost one, and Steve keeps one Space on
-  each display. A border moved to another display's Space was there when read back. The
-  target's Spaces can include the holding Space or a slide's animation Space, whose
-  transform would draw the border too, so Kosmos chooses from the ordinary Spaces of the
-  border's own display alone, and leaves the border where it is when the target has none
-  there, as during a drag or a slide across displays.
+  each display. A border moved to another display's Space was there when read back.
+  Kosmos chooses from the ordinary Spaces of the border's own display alone, and leaves
+  the border where it is when the target has none there, as during a drag across displays.
 - A border window keeps to one display, and a window that moves to another display takes
   a border window of that display's. Before 2026-09-25 one pool served every display, so
   Steve's one border window moved between displays with the focus, and Kosmos moved it to
@@ -183,17 +175,23 @@ state, and during a slide the frame the slide shows the window at.
   read of the row, as JankyBorders trails it by its event's way.
   The Controller shows the borders again after each change of the model (`publishState`),
   each batch's completion, each change of a window's frame, level or corner radius or of
-  whether it is ordered in, and each slide frame; nothing polls. A border that is the
+  whether it is ordered in; nothing polls. A border that is the
   same as shown costs no AppKit call, and a move at the same size calls `setFrameOrigin`,
   0.014 ms at the median against 0.158 ms for a resize (the probe, 200 of each).
 - The border shows on the display that holds the largest part of its window, cut to that
   display, so it never shows on a display the window is not on. At a display's edge it
   is cut there, as the window is.
-- **Historical slide border design (removed on macOS 27.3+):** Slide animations and
-  `Slides.swift` were removed when macOS 27.3 disabled bridged Space transforms, so borders
-  now follow WindowServer rows directly through `BorderPool` without ready/handed slide
-  windows. The notes below record the removed slide-border behavior and measurements:
-  During a slide ([geometry.md](geometry.md)), the border followed the frame the slide
+- Borders need no recovery: they are Kosmos's own windows, so they go with its process,
+  and a border hides by being ordered out.
+
+## Historical slide border design (removed on macOS 27.3+)
+
+Slide animations and `Slides.swift` were removed when macOS 27.3 disabled bridged Space
+transforms, so borders now follow WindowServer rows directly through `BorderPool` without
+ready or handed slide windows. Everything below preserves the removed slide-border design
+and measurements for reference only.
+
+- During a slide ([geometry.md](geometry.md)), the border followed the frame the slide
   showed the window at, as of the display frame its display's link last stepped
   (`Slides.shown`), at that frame's alpha, so a pop faded it in and scaled its frame with
   the window, at the same line width. Its window then covers its display, and each display
@@ -345,8 +343,6 @@ state, and during a slide the frame the slide shows the window at.
     too ([geometry.md](geometry.md) has the probe and the upgrade). A display that may show a native
     fullscreen Space has no ready window, so the ring shows only in the other displays'
     windows until the pool gives it one there, at the next border update.
-- Borders need no recovery: they are Kosmos's own windows, so they go with its process,
-  and a border hides by being ordered out, never through the holding Space.
 - `kosmos-probe borders-cpu` times four windows of a child app, each moved and resized by
   12 relayouts half a second apart, at the bottom left of the built-in display, with
   JankyBorders running as Steve runs it, whose borders of those windows, never focused,

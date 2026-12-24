@@ -66,7 +66,7 @@
   - An app that stops being regular keeps its windows already admitted and its worker, and
     its new windows are left out until it is regular again. Dropping its windows as an
     exit does would break the rule that only WindowServer evidence or app exit removes a
-    window, and one concealed then would stay on the holding Space until Kosmos quits, as
+    window, and one concealed then would stay concealed until Kosmos quits, as
     a window that stops being managed does ([hiding.md](hiding.md)). The exit source stops
     its worker. Across a restart the next Kosmos reads the policy then and admits none of
     those windows. Each stays where it is, and one concealed shows over the shown

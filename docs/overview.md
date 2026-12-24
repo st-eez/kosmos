@@ -136,14 +136,13 @@ known of their cost:
 4. The main actor updates the borders after the batch finishes ([borders.md](borders.md)).
 5. The main actor publishes one bar snapshot.
 
-A switch launches no process, writes no file and leaves the status item and the Secure
-Input badge alone. Everything
+A switch launches no process, writes no file (outside the v2 recovery record when
+concealing) and leaves the status item and the Secure Input badge alone. Everything
 Kosmos causes (a hide, a reveal, a frame write, a focus request) is recorded as an
 expected echo and consumed before any notification is treated as the user's.
 
-Target, to be confirmed by the probes in [section 6](#6-verification): a few milliseconds of Kosmos's own
-work, plus WindowServer's time for two bridged operations and one activation (about 7 ms,
-off the main thread).
+Measured live switch latency on macOS 27.3.1: 13 to 109 ms total for whole-app hide/unhide
+switches (typically 10 to 65 ms) and 270 to 520 ms for split-app `AXMinimized` conceals.
 
 ## 5. Components
 
@@ -153,7 +152,8 @@ files each one covers.
 ## 6. Verification
 
 - **TLA+ first.** Before the scheduler exists, specify it:
-  - one main actor, per-app worker queues, and the focus and bridge queues;
+  - one main actor, per-app worker queues, and the focus queue (originally with a bridge
+    queue under bridged Spaces, now serialized `Hiding` on the main actor);
   - echo accounting and the switch protocol in [4.3](#43-a-workspace-switch).
 
   Check that the screen and key window converge with Kosmos's model and that the last

@@ -91,7 +91,11 @@ final class InputTap: Sendable {
                 $0.heardKey(from: event.pid(.eventSourceUnixProcessID), target: event.pid(.eventTargetUnixProcessID), event: event.timestamp, at: stamp)
             }
         case .flagsChanged:
-            input.withLock { $0.heardModifiers(from: event.pid(.eventSourceUnixProcessID), target: event.pid(.eventTargetUnixProcessID), at: stamp) }
+            let modifiers = event.flags.keyComboModifiers
+            input.withLock {
+                $0.heardModifiers(from: event.pid(.eventSourceUnixProcessID), target: event.pid(.eventTargetUnixProcessID),
+                                  modifiers: modifiers, at: stamp)
+            }
         case .leftMouseDown, .rightMouseDown:
             input.withLock { $0.heardClick(from: event.pid(.eventSourceUnixProcessID), target: event.pid(.eventTargetUnixProcessID), at: stamp) }
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
@@ -121,6 +125,17 @@ final class InputTap: Sendable {
 
 extension CGEvent {
     func pid(_ field: CGEventField) -> Int32 { Int32(truncatingIfNeeded: getIntegerValueField(field)) }
+}
+
+private extension CGEventFlags {
+    var keyComboModifiers: KeyCombo.Modifiers {
+        var result: KeyCombo.Modifiers = []
+        if contains(.maskCommand) { result.insert(.cmd) }
+        if contains(.maskControl) { result.insert(.ctrl) }
+        if contains(.maskAlternate) { result.insert(.alt) }
+        if contains(.maskShift) { result.insert(.shift) }
+        return result
+    }
 }
 
 func processName(_ pid: pid_t) -> String {
