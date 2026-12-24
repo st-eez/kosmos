@@ -149,23 +149,22 @@ after them.
 
 Built on branch `agentws` (2026-10-07, [displays.md](displays.md), [hiding.md](hiding.md)):
 alt-` (`workspace agent`) shows it on the focused display, moves it from another display and
-gives that display its workspace back, and goes at a second press; its windows float and stay
-drawn under the desktop while hidden; `kosmos open` sends an app's new windows there. Steve
+gives that display its workspace back, and goes at a second press; its windows float and are
+concealed with Kosmos's hybrid hiding (`NSRunningApplication.hide()` or
+`kAXMinimizedAttribute`) while hidden; `kosmos open` sends an app's new windows there. Steve
 decided it follows him on 2026-10-07; that its windows float and the second press goes back
 are Claude's choice from his "pop in or out", open to change. The bar shows it only while a
 display shows it, against "left out of the bar", so Zenith marks which display holds it.
 - Settles it: install, bind `alt-backtick = 'workspace agent'`, then with a TextEdit and a
   Chrome for Testing window there, alt-` on each display and back, an agent's
-  `kosmos open` of a PDF while Steve works, Cua's screenshot and click on a window while
-  hidden, and the log's `switch` lines for the reveal from under the desktop.
+  `kosmos open` of a PDF while Steve works, Cua's capture via `kosmos peek` while hidden,
+  and the log's `switch` lines for the reveal.
 - Untested: Command-Tab, a Dock click, Mission Control and a lock with a window there; a
   click CuaDriver posts as a mouse event, since it pressed Calculator's buttons through
   Accessibility; whether a window revealed with another display's frame flashes there
   before the floating check moves it.
-- The computer-use skill should tell agents to open apps with `kosmos open`, work on the
-  agent workspace's windows by id without `kosmos peek`, and launch Chrome with
-  `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding` and
-  `--disable-background-timer-throttling`, which it needs to keep drawing there.
+- The computer-use skill should tell agents to open apps with `kosmos open` and wrap
+  captures of hidden agent-workspace windows in `kosmos peek` ([displays.md](displays.md)).
 - A claimed window shows on screen until its admission conceals it: `kosmos open -a TextEdit`
   on a cold launch, 2026-10-07, listed its two restored windows at 16:33:33.761, admitted
   them at 34.026, as the launching app answered Accessibility slowly, and concealed them by

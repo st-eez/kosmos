@@ -49,8 +49,8 @@
   - `open_application` activates the app with no input of the user's, so Kosmos no longer
     follows its key window into a hidden workspace ([focus.md](focus.md)). Before that, at
     09:22:14.9 it opened Claude, and Kosmos switched the main panel to workspace 1. A
-    concealed window's row sits 100,000 points off every display ([hiding.md](hiding.md)),
-    so computer use finds no display for it and can neither capture nor click it, and
+    concealed window is hidden with its app or minimized ([hiding.md](hiding.md)),
+    so computer use cannot capture or click it while hidden without `kosmos peek`, and
     Kosmos's request of its own focus fails computer use's front app check. To drive an
     app on a hidden workspace, the agent runs `kosmos workspace N` first, a command
     Kosmos carries out as any other. An app on a shown workspace stays front and works.

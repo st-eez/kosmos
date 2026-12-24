@@ -886,14 +886,18 @@ private struct Replay {
     }
 
     func run(hotkeyModifiers: KeyCombo.Modifiers = [.alt],
-             afterConceal: [(target: Int32, modifiers: KeyCombo.Modifiers, at: Int)],
+             afterConceal: [(target: Int32, modifiers: KeyCombo.Modifiers, at: Int)] = [],
+             repeatsAt: [Int] = [],
              reportKey: KeyWindow, reportApp: Int32, reportAt: Int = 150) -> KeyReportIntake.Action {
         var input = OwnInput()
         input.heardModifiers(from: 0, target: preview, modifiers: hotkeyModifiers, at: ms(0))
-        input.heardSessionKey(from: 0, event: 1, at: ms(5))
+        input.heardSessionKey(from: 0, event: 1, isRepeat: false, at: ms(5))
         input.heardOwnHotkey(at: ms(8))
         for step in afterConceal {
             input.heardModifiers(from: 0, target: step.target, modifiers: step.modifiers, at: ms(step.at))
+        }
+        for (idx, repeatAt) in repeatsAt.enumerated() {
+            input.heardSessionKey(from: 0, event: UInt64(100 + idx), isRepeat: true, at: ms(repeatAt))
         }
         var intake = KeyReportIntake(ownApp: kosmos)
         var reports = FocusReports()
@@ -922,6 +926,13 @@ private struct Replay {
     // A Command-based Kosmos hotkey releasing Command must NOT adopt Helium either.
     #expect(run(hotkeyModifiers: [.cmd], afterConceal: [(kosmos, [], 50)],
                 reportKey: .window(465), reportApp: helium, reportAt: 60) == .requestFocus(retry: false))
+
+    // Holding Alt-N past InitialKeyRepeat (150 ms) produces autorepeat keyDowns after
+    // conceal started; they must never authorize macOS's hide fallback.
+    let repeats = [155, 170, 185, 200, 215]
+    #expect(run(repeatsAt: repeats, reportKey: .window(465), reportApp: helium, reportAt: 170) == .requestFocus(retry: false))
+    #expect(run(repeatsAt: repeats, reportKey: .noWindow, reportApp: finder, reportAt: 170) == .keyEmptyWorkspaceAgain(app: finder))
+    #expect(run(repeatsAt: repeats, reportKey: .window(465), reportApp: helium, reportAt: 240) == .requestFocus(retry: false))
 
     // Real Cmd-Tab (Cmd down, then Cmd release) AFTER conceal starts MUST still adopt Helium,
     // whether the Command release is addressed to Dock or to Kosmos on an empty workspace.

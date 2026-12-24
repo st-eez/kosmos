@@ -40,13 +40,13 @@ private struct Keyboard {
 
     mutating func key(to target: Int32, at milliseconds: Int, from source: Int32 = 0) {
         events += 1
-        input.heardSessionKey(from: source, event: events, at: ms(milliseconds))
+        input.heardSessionKey(from: source, event: events, isRepeat: false, at: ms(milliseconds))
         input.heardKey(from: source, target: target, event: events, at: ms(milliseconds))
     }
 
-    mutating func hotkey(at milliseconds: Int, from source: Int32 = 0) {
+    mutating func hotkey(at milliseconds: Int, from source: Int32 = 0, isRepeat: Bool = false) {
         events += 1
-        input.heardSessionKey(from: source, event: events, at: ms(milliseconds))
+        input.heardSessionKey(from: source, event: events, isRepeat: isRepeat, at: ms(milliseconds))
     }
 
     mutating func modifiers(to target: Int32, modifiers: KeyCombo.Modifiers, at milliseconds: Int, from source: Int32 = 0) {
@@ -169,12 +169,12 @@ private struct Keyboard {
     #expect(cause(typing.input, of: chrome, at: 1100) == nil)
     var arriving = Keyboard()
     arriving.key(to: ghostty, at: 0)
-    arriving.input.heardSessionKey(from: 0, event: 99, at: ms(1000))
+    arriving.input.heardSessionKey(from: 0, event: 99, isRepeat: false, at: ms(1000))
     #expect(cause(arriving.input, of: chrome, at: 1003, readAt: 1005) == nil, "no hotkey before its app copy had time")
     var reordered = Keyboard()
     reordered.key(to: ghostty, at: 0)
     reordered.input.heardKey(from: 0, target: ghostty, event: 99, at: ms(1000))
-    reordered.input.heardSessionKey(from: 0, event: 99, at: ms(1000))
+    reordered.input.heardSessionKey(from: 0, event: 99, isRepeat: false, at: ms(1000))
     #expect(cause(reordered.input, of: chrome, at: 1500) == nil, "the app copy can come first")
 }
 
@@ -199,6 +199,27 @@ private struct Keyboard {
     // A third-party launcher hotkey (e.g. Raycast) 2 s later still counts as an opener.
     keyboard.hotkey(at: 7000)
     #expect(cause(keyboard.input, of: chrome, at: 7080) == .opener(.hotkey, ago: .milliseconds(80), beforeLaunch: false))
+}
+
+@Test func heldKosmosHotkeyRepeatsDoNotBecomeLauncherHotkeys() {
+    var keyboard = Keyboard()
+    keyboard.key(to: ghostty, at: 0)
+    // User holds Alt-3 past InitialKeyRepeat (150 ms): Carbon sends heardOwnHotkey once,
+    // while the session tap sees autorepeat keyDowns every 15 ms.
+    keyboard.modifiers(to: ghostty, modifiers: [.alt], at: 5000)
+    keyboard.hotkey(at: 5005)
+    keyboard.input.heardOwnHotkey(at: ms(5008))
+    for repeatAt in stride(from: 5155, through: 5215, by: 15) {
+        keyboard.hotkey(at: repeatAt, isRepeat: true)
+    }
+    // Neither an activation during the hold nor an agent activation 700 ms later may count
+    // as a launcher hotkey.
+    #expect(cause(keyboard.input, of: chrome, at: 5170) == nil)
+    #expect(cause(keyboard.input, of: chrome, at: 5240) == nil)
+    #expect(cause(keyboard.input, of: chrome, at: 5900) == nil)
+    // A real non-repeat launcher hotkey pressed soon after still counts.
+    keyboard.hotkey(at: 6000)
+    #expect(cause(keyboard.input, of: chrome, at: 6040) == .opener(.hotkey, ago: .milliseconds(40), beforeLaunch: false))
 }
 
 @Test func theLastKeyCountsEachHotkeyUnderOneHeldModifier() {

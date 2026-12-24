@@ -109,7 +109,11 @@ final class InputTap: Sendable {
         let stamp = ContinuousClock.now
         switch type {
         case .keyDown:
-            input.withLock { $0.heardSessionKey(from: event.pid(.eventSourceUnixProcessID), event: event.timestamp, at: stamp) }
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            input.withLock {
+                $0.heardSessionKey(from: event.pid(.eventSourceUnixProcessID), event: event.timestamp,
+                                   isRepeat: isRepeat, at: stamp)
+            }
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             turnOnAgain(session, type)
         default:

@@ -1,13 +1,19 @@
 # TLA+ spec of the workspace switch
 
-The code implements changes 1 to 18 and 27 below, and the parts of changes 19 to 26 that
-[docs/focus.md](../docs/focus.md) describes; its Deferred list names the rules of those
-changes the code leaves out, change 21's drop of change 12's miss rule among them.
+> **Status on macOS 27.3+:** The focus classification, echo/miss/departure/multi-display,
+> and agent-input rules in [Kosmos.tla](Kosmos.tla) (changes 1 to 18, 27, and the
+> implemented parts of 19 to 26 noted in [docs/focus.md](../docs/focus.md)) and the
+> lock/grace/handover/adoption/backstop invariants in [Handover.tla](Handover.tla) still
+> govern the shipped code. The hiding transport modeled by the `bq` bridge queue and
+> holding Space is historical: on macOS 27.3+, serialized `@MainActor` `Hiding` replaced
+> the bridge queue with public `NSRunningApplication.hide()` / `.unhide()` and
+> `kAXMinimizedAttribute` plus the v2 recovery record ([docs/hiding.md](../docs/hiding.md),
+> [docs/overview.md](../docs/overview.md)).
 
 [Kosmos.tla](Kosmos.tla) specifies the switch protocol and focus classification from
 [docs/overview.md, section 4.3](../docs/overview.md#43-a-workspace-switch) and
-[docs/focus.md](../docs/focus.md). It models three queues: the main
-actor, the bridge queue that reveals and conceals windows through the holding Space, and
+[docs/focus.md](../docs/focus.md). In this model there are three queues: the main
+actor, the pre-27.3 bridge queue that revealed and concealed windows through a holding Space, and
 the focus queue. macOS sits between them: it keys the requested window and reports every
 key window change to the main actor later. The user issues workspace commands, clicks
 visible windows, uses Command-Tab, and closes, minimizes or hides the key window, then
@@ -211,8 +217,10 @@ expected (changes 17 to 26):
 | `split-user-readsbywindow` | with `KeyOldFirst`, an activation read matches a record of the window it reads, and no notification waits for it (`ReadsByWindow`, `HoldNotes` off), as the implementation had | fails convergence, expected | 11,032,435 | 29 | 3 min 52 s |
 | `split-user-helddrop` | a held report whose window is no longer the key window Kosmos last heard of when the grace ends is dropped (`HeldDrop`), as the implementation had | fails last activation wins, expected | 135,218 | 13 | 8 s |
 
-`RecoveryPath` holds by construction here, because the holding Space is recorded before
-the first hide. [Handover.tla](Handover.tla) specifies recovery across Kosmos's restarts.
+`RecoveryPath` holds by construction in the pre-27.3 holding-Space model, because the
+holding Space is recorded before the first hide (on macOS 27.3+, the v2 recovery record
+publishes each hidden app and minimized window before hiding). [Handover.tla](Handover.tla)
+specifies recovery across Kosmos's restarts.
 
 ## Restarts
 

@@ -44,6 +44,43 @@ macOS APIs only, planned deterministically by `ConcealLedger` in `KosmosCore`:
   helpers live strictly in probe-only `CKosmosSweep`, and `bin/lint` (`kosmos/no-bridged-spaces`)
   bans bridged Space symbols in all production targets.
 
+### Peeking Concealed Windows (`kosmos peek`)
+
+`kosmos peek <window id> -- <command>` temporarily reveals a concealed window past a
+display edge around a command, such as an agent capture ([ipc.md](ipc.md) has the
+protocol). For a window Kosmos does not conceal (on a shown workspace, unmanaged, or
+unknown id), it answers at once and the command runs as it is. A concealed window's peek,
+implemented in `Peeks` (`KosmosCore`) and `Controller+Peek.swift`:
+
+- waits behind any other peek, and while a frame write of Kosmos's to the window is still
+  landing, such as the write-back of an earlier peek (`Peeks.prepare`);
+- refuses the peek (running the command without it) while a display change waits for its
+  apply (0.5 s at most), so an edge chosen from stale displays cannot land on a new
+  display;
+- writes a frame past the display's right edge, else its left, with one column of points
+  on the display, its top 40 points down, and no part on another display (`PeekEdge`)
+  while the window is still concealed, waiting up to 1 s for a WindowServer row there
+  (any other read-back ends the peek);
+- marks `peeking.revealedWindow = peek.window` and calls `Hiding.apply`, which temporarily
+  excludes that window from concealment demands (`Controller.concealDemands()`) and
+  reveals it via `unhide()` or unminimize while keeping any sibling hidden windows of the
+  same app minimized. Its change events remain ignored as a concealed window's
+  ([geometry.md](geometry.md)) and `FrameLedger` tracks both writes as Kosmos's own;
+- waits 160 ms (`Peeks.settle`) for the app to draw, then lets the command run (up to the
+  10 s `Peeks.timeout`);
+- when the command ends (or ends early due to a workspace switch showing it, display
+  relayout/reload/profile/wake, close, deselected tab, lock, sleep, display change, quit,
+  client disconnect, or timeout), `endPeek` clears `peeking.revealedWindow`, queues a
+  batch (`BatchOrder.addSent(hide: [peek.window])`), calls `Hiding.apply` with
+  focus-before-conceal to conceal it again, and writes its rest frame back via
+  `PeekFrames` (owed until `sendWrites` hands it over unlocked). Any newer relayout target
+  for that window waits for the peek to end and replaces `rest`.
+- A peek keys, raises, and focuses nothing, and moves neither the pointer nor a workspace.
+  One notice-level line logs each (`peek of ...`).
+- Ceilings: a quit or crash during a peek leaves the window at its edge frame, where
+  recovery shows it with one column on screen until the next Kosmos lays it out. A click
+  on the 1-point column during a peek hits the window.
+
 ---
 
 ## Earlier Holding Space Notes (Pre-27.3 Reference)
@@ -560,81 +597,9 @@ macOS APIs only, planned deterministically by `ConcealLedger` in `KosmosCore`:
     window there, whether a click Cua posts as a mouse event reaches it, and whether a
     window revealed with the frame of another display than the one showing the workspace
     flashes there before the floating check moves it.
-- `kosmos peek <window id> -- <command>` runs the `corner` peek past an edge around a
-  command, as an agent's CuaDriver screenshot ([ipc.md](ipc.md) has the protocol). For a
-  window Kosmos does not conceal, as one on a shown workspace, one it does not manage or an
-  unknown id, it answers at once and the command runs as it is. A concealed window's peek,
-  in `Peeks` (KosmosCore) and `Controller+Peek.swift`:
-  - waits behind any other peek, and while a frame write of Kosmos's to the window is still
-    landing, as the write back of a peek of it just before: until a row shows that write, a
-    row at the edge could be one from before it (`Peeks.prepare`);
-  - is refused, and the command runs without it, while a display change waits for its apply,
-    0.5 s after the change at most: an edge chosen from the displays the session still has
-    could lie on a display that arrived, which would show the window whole there. Waiting
-    for the apply would hold the command up to half a second for a peek a lock or sleep may
-    end anyway, and the CLI says why, so an agent can try again;
-  - writes a frame past its display's right edge, else its left, with one column of points
-    on the display, its top 40 points down and no part on another display (`PeekEdge`),
-    while the window is still concealed, and waits for a row to show it there, 1 s at most.
-    A read back anywhere else ends the peek, as AppKit kept the window on its display;
-  - takes the window out of its holding Space on the bridge queue, after adding a window
-    with no ordinary Space to one of its display's, as a reveal does
-    (`HidingStore.peek`). The ledger keeps it as concealed, so batches, recovery and the
-    controller treat it as before: its change events are left out as a concealed window's
-    ([geometry.md](geometry.md)), and the frame ledger has both writes as Kosmos's own;
-  - waits 160 ms for its app to draw, then lets the command run. Kosmos cannot see another
-    app draw, and the probe's captures were current 74 to 118 ms after the peek at the
-    median and 156 ms at most. An app slower to draw, as Discord black for about a second,
-    gives a stale or black capture; Kosmos capturing the window until a capture is drawn
-    and stops changing would remove that;
-  - when the command ends, puts the window back into its holding Space, stripped again if
-    the peek gave it an ordinary Space, in a batch of its own sent ahead of the batches
-    waiting (`BatchOrder.addSent`), then writes its frame back, which waits for that batch.
-    A target Kosmos wrote for the window meanwhile, as at a relayout of its workspace, would
-    show it there, so it waits for the end and replaces the frame written back
-    (`PeekFrames`). With no guardian ready that batch conceals nothing, so the window
-    shows at its frame over the shown workspace until the next switch conceals and reveals
-    every window again, as after a switch with no guardian ready.
-- A peek ends at once in the way its step can be undone. Before the window leaves the
-  holding Space only its frame goes back; after, it goes back into the holding Space, then
-  its frame. It ends when:
-  - a plan shows its workspace. The end's batch goes ahead of the switch's, the frame
-    written back waits for it, and the switch waits for that write to land, as for any
-    window it reveals with a write on its way, so the window shows at its tile;
-  - the displays are applied again, which lays the workspaces out again: at a config reload,
-    a profile command, the unlock or a wake, and a display change's apply. The resync after
-    a failed batch conceals it again too. The log line and the CLI name which;
-  - it closes, which leaves it as it is, since it left every Space;
-  - it leaves the screen as a deselected tab, which leaves every Space too. The tab selected
-    in its place takes its frame, the edge's, and the plan that replaces it conceals it, so
-    that tab gets the frame written back once that plan's batch is done. Written to nothing,
-    a floating tab group would show at the edge when its workspace shows, as a switch writes
-    only tiles;
-  - the session locks, the displays sleep, the screen parameters change or Kosmos quits.
-    At a lock the batch still goes, as after the lock during the probe's run of 2026-10-05
-    the next switch failed (above);
-  - the CLI closes its connection, or the command runs past 10 s, about 20 times
-    CuaDriver's `get_window_state` (458 ms). A slower command's captures after that fail,
-    and the CLI says the peek ended early.
-- A write back is owed until `sendWrites`, the one place a frame write reaches its app, hands
-  it over unlocked (`PeekFrames.handed`). Until then it can wait behind the end's batch, a
-  later batch that conceals the window again, the end of the peek before it, or, for a
-  deselected tab's, the batch that conceals the tab selected in its place; a lock drops it
-  wherever it waits. Each apply of the displays, at the unlock, a reload or a profile, writes
-  what is still owed, and that write joins one still waiting. Dropped, a write back would
-  leave the window at its edge frame: a switch writes only tiles, so a floating window would
-  show there, and the next peek of it would take the edge for its rest frame.
-- A peek keys, raises and focuses nothing, and moves neither the pointer nor a workspace.
-  One line at notice level logs each: the window, its app, the edge, how it ended, the
-  command's exit status and how long each step took, as
-  `log show --last 10m --predicate 'subsystem == "io.github.st-eez.kosmos" AND eventMessage BEGINSWITH "peek of"'`
-  lists.
-- Ceilings: a quit or crash during a peek leaves the window at its edge frame, where
-  recovery shows it with one column on screen until the next Kosmos lays it out; the quit
-  writing the frame back and waiting for its read back would remove that. A click on the
-  column during a peek hits the window, as the probe's hit test found; what Kosmos does with
-  the key report that follows is untested.
-- Live on 2026-10-05 (0189caf, CuaDriver 0.32.0), with the front app, key window and
+- Historical `kosmos peek` and `below` probe measurements (2026-10-05; the shipped
+  `kosmos peek` protocol using `Hiding.apply` is documented in the current section above):
+  - Live on 2026-10-05 (0189caf, CuaDriver 0.32.0), with the front app, key window and
   Kosmos's focus unchanged throughout:
   - A TextEdit window on hidden workspace 8 answered "No content produced" to Cua's
     `get_window_state`; inside `kosmos peek` the same call's PNG showed the text typed into

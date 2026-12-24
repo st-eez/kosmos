@@ -89,9 +89,12 @@ public struct OwnInput: Sendable {
     }
 
     /// A key down the session tap saw, before macOS gives it to a hotkey or an app.
-    public mutating func heardSessionKey(from source: Int32, event: UInt64, at stamp: ContinuousClock.Instant) {
+    /// OS key repeats (`isRepeat == true`) are ignored: a held hotkey is one press, never a
+    /// stream of fresh hotkey presses that outlast `ownHotkeyMatch` (docs/focus.md).
+    public mutating func heardSessionKey(from source: Int32, event: UInt64,
+                                         isRepeat: Bool, at stamp: ContinuousClock.Instant) {
         heard = true
-        guard source == 0 else { return }
+        guard source == 0, !isRepeat else { return }
         note(event, at: stamp, reachedApp: false)
     }
 

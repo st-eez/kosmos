@@ -211,10 +211,11 @@
     two copies of a key carry the same event time, measured on Steve's typing the same
     day, so a key down of the user's the session tap heard and the annotated tap never did
     is a hotkey's (`OwnInput.Press.hotkey`), as a launcher's, such as Raycast's app
-    hotkeys, with or without modifiers. Carbon hotkeys handled by Kosmos itself are
-    recorded via `OwnInput.heardOwnHotkey` and excluded from `Press.hotkey`, so pressing a
-    workspace binding such as Opt-Tab is never mistaken for a launcher hotkey activating an
-    unrelated app. Each of 319 key downs of
+    hotkeys, with or without modifiers. OS key repeats (`keyboardEventAutorepeat != 0`) are
+    ignored at the session tap, and Carbon hotkeys handled by Kosmos itself are
+    recorded via `OwnInput.heardOwnHotkey` and excluded from `Press.hotkey`, so pressing or
+    holding a workspace binding such as Opt-Tab or Opt-3 is never mistaken for a launcher
+    hotkey activating an unrelated app. Each of 319 key downs of
     Steve's reached a probe's annotated tap from 4.1 ms before its session tap to the same
     moment, on one run loop, so a key with no annotated copy 10 ms after it is a hotkey's.
     That is judged when Kosmos decides, not at the activation's stamp: Raycast activated
