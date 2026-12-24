@@ -52,6 +52,10 @@ final class Inventory {
     /// True while Kosmos conceals or is concealing `(window, pid)`, preventing departure
     /// poisoning and false `.closedByApp` parking during Kosmos hides and minimizes.
     var isKosmosConcealed: ((WindowID, pid_t) -> Bool)?
+    /// True for a window Kosmos already knows is a managed standard window while concealed by
+    /// Kosmos (adopted from handover or already in Session), because macOS AppKit reports
+    /// `AXDialog` as `kAXSubroleAttribute` while a window is minimized or its app is hidden.
+    var isKnownStandardWhileConcealed: ((WindowID, pid_t) -> Bool)?
     /// Called when a regular app exits so Hiding can drop any concealed state for its pid.
     var onAppExited: (@MainActor (pid_t) -> Void)?
     /// While locked, no window is admitted or removed, no sweep runs, and order changes wait
@@ -310,7 +314,12 @@ final class Inventory {
                 departures.left(id, at: .now)
             }
         }
-        if !hidden { readIfUnknown(windows.filter { $0.value.pid == pid }.keys) }
+        if !hidden {
+            // A window of a hidden app can report AXDialog while hidden, so re-read any unmanaged
+            // candidates once the app unhides (same as unminimize).
+            let unmanaged = windows.values.filter { $0.pid == pid && !isManaged($0.id) && isCandidate($0) }.map(\.id)
+            if !unmanaged.isEmpty { readAX(unmanaged, pid: pid) }
+        }
         onEvent?(.appHidden(pid: pid, hidden: hidden, received: received))
     }
 
@@ -319,6 +328,7 @@ final class Inventory {
         guard let info, let row = windows[id] else { return }
         ax[id] = info
         let standard = info.subrole == kAXStandardWindowSubrole
+            || (isKnownStandardWhileConcealed?(id, row.pid) == true)
         if let nowManaged = managed.read(id, standard: standard, candidate: isCandidate(row)) {
             onEvent?(.managedChange(window: id, pid: row.pid, managed: nowManaged))
             inventoryLog.info("""

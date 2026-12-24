@@ -116,6 +116,12 @@ final class Controller {
         inventory.isKosmosConcealed = { [weak self] id, pid in
             self?.hiding.isConcealedOrConcealing(id, pid: pid) == true
         }
+        inventory.isKnownStandardWhileConcealed = { [weak self] id, pid in
+            guard let self else { return false }
+            if self.hiding.isWindowMinimized(id) { return true }
+            guard self.hiding.isAppConcealed(pid) else { return false }
+            return self.session.workspace(of: id) != nil || self.session.savedWorkspace(of: id) != nil
+        }
         inventory.onAppExited = { [weak self] pid in self?.hiding.forgetExited(pid) }
         hiding.environment = Hiding.Environment(
             demands: { [weak self] in self?.concealDemands() ?? ([:], [], [:]) },
