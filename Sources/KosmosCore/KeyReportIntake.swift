@@ -79,6 +79,9 @@ public struct KeyReportIntake: Sendable {
         public var launchedSinceEmptyWorkspaceKeyed: (Int32) -> Bool
         /// Whether the window's workspace is on the currently focused display (docs/focus.md).
         public var onFocusedDisplay: (WindowID) -> Bool
+        /// True while Kosmos is concealing an app or within the brief settle window after,
+        /// when macOS automatically activates the next regular app in Z-order.
+        public var concealFallback: (ContinuousClock.Instant) -> Bool
         /// What makes a change the given app made at the given stamp the user's, or nil when no
         /// input of his could have (OwnInput).
         public var userCause: (Int32, ContinuousClock.Instant) -> OwnInput.Cause?
@@ -93,6 +96,7 @@ public struct KeyReportIntake: Sendable {
                     userPressedJustBefore: @escaping () -> Bool,
                     launchedSinceEmptyWorkspaceKeyed: @escaping (Int32) -> Bool,
                     onFocusedDisplay: @escaping (WindowID) -> Bool = { _ in true },
+                    concealFallback: @escaping (ContinuousClock.Instant) -> Bool = { _ in false },
                     userCause: @escaping (Int32, ContinuousClock.Instant) -> OwnInput.Cause?,
                     note: @escaping (Note) -> Void) {
             self.workspace = workspace
@@ -110,6 +114,7 @@ public struct KeyReportIntake: Sendable {
             self.userPressedJustBefore = userPressedJustBefore
             self.launchedSinceEmptyWorkspaceKeyed = launchedSinceEmptyWorkspaceKeyed
             self.onFocusedDisplay = onFocusedDisplay
+            self.concealFallback = concealFallback
             self.userCause = userCause
             self.note = note
         }
@@ -352,9 +357,11 @@ public struct KeyReportIntake: Sendable {
         case .ignore:
             // macOS or an app fronted an app with no key window on an empty workspace: the
             // empty workspace keys its window again, so Cmd-Q reaches no app. After a click, a
-            // Command-Tab or an app's launch it is the user's choice (docs/focus.md).
+            // Command-Tab or an app's launch it is the user's choice, unless this activation is
+            // macOS's fallback right after Kosmos hid an outgoing app (docs/focus.md).
             guard report.key == .noWindow, report.reporter != ownApp, facts.intent == .noWindow,
-                  !facts.userPressedJustBefore(), !facts.launchedSinceEmptyWorkspaceKeyed(report.reporter)
+                  facts.concealFallback(report.received)
+                      || (!facts.userPressedJustBefore() && !facts.launchedSinceEmptyWorkspaceKeyed(report.reporter))
             else { return .none }
             return .keyEmptyWorkspaceAgain(app: report.reporter)
         case .undecided:
@@ -362,6 +369,22 @@ public struct KeyReportIntake: Sendable {
         case .reassert:
             return .requestFocus(retry: report.miss == .retry)
         case .adopt(let window):
+            // While Kosmos hides an outgoing app (especially when switching to an empty workspace
+            // where Kosmos's accessory EmptyWorkspaceWindow is key), macOS automatically activates
+            // the next regular app in Z-order. Reject that fallback activation unless the user
+            // directly clicked inside that app.
+            if facts.concealFallback(report.received), report.key != facts.intent,
+               facts.intent == .noWindow || !facts.onFocusedDisplay(window) {
+                let directClick: Bool = if case .inApp(.click, _) = facts.userCause(report.reporter, report.received) {
+                    true
+                } else {
+                    false
+                }
+                if !directClick {
+                    if report.miss == .accept { return .none }
+                    return .requestFocus(retry: false)
+                }
+            }
             // A window on another display keyed with no input of the user's does not pull focus
             // off the user's active display (docs/focus.md). On Miss.accept the retry already
             // missed twice, so stop instead of looping into the kill switch.

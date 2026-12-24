@@ -36,6 +36,7 @@ extension Controller {
                 NSRunningApplication(processIdentifier: $0)?.launchDate.map { $0 > self.emptyWorkspaceKeyed } == true
             },
             onFocusedDisplay: { self.session.isOnFocusedDisplay($0) },
+            concealFallback: { self.hiding.isConcealFallback(at: $0) },
             userCause: { self.userCause(of: $0, at: $1) },
             note: { self.log($0) })
     }

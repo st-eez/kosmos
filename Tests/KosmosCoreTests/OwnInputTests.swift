@@ -159,6 +159,19 @@ private struct Keyboard {
     #expect(keyboard.input.lastKey == ms(0))
 }
 
+@Test func kosmossOwnHotkeyIsNotTreatedAsALauncherHotkey() {
+    var keyboard = Keyboard()
+    keyboard.key(to: ghostty, at: 0)
+    // Pressing opt-tab hits the session tap and Kosmos handles it 4 ms later.
+    keyboard.hotkey(at: 5000)
+    keyboard.input.heardOwnHotkey(at: ms(5004))
+    #expect(cause(keyboard.input, of: chrome, at: 5060) == nil)
+    #expect(keyboard.input.lastKey == ms(5000))
+    // A third-party launcher hotkey (e.g. Raycast) 2 s later still counts as an opener.
+    keyboard.hotkey(at: 7000)
+    #expect(cause(keyboard.input, of: chrome, at: 7080) == .opener(.hotkey, ago: .milliseconds(80), beforeLaunch: false))
+}
+
 @Test func theLastKeyCountsEachHotkeyUnderOneHeldModifier() {
     // Steve held Option for 4.4 s over Opt-D, Opt-Shift-S and Opt-D on 2026-11-16.
     var keyboard = Keyboard()

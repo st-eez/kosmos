@@ -52,6 +52,7 @@ final class Hiding {
     }
 
     private static let notificationGrace: Duration = .milliseconds(500)
+    private static let concealFallbackGrace: Duration = .milliseconds(200)
 
     private let record: RecordFile
     private let guardian: Guardian
@@ -64,6 +65,9 @@ final class Hiding {
     private var inFlightUnhide: Set<pid_t> = []
     private var inFlightMinimize: [WindowID: pid_t] = [:]
     private var inFlightUnminimize: Set<WindowID> = []
+    private var observedHides: Set<pid_t> = []
+    private var observedUnhides: Set<pid_t> = []
+    private var lastConcealWindow: (start: ContinuousClock.Instant, end: ContinuousClock.Instant?)?
     private var recentUnhides: [pid_t: ContinuousClock.Instant] = [:]
     private var recentUnminimizes: [WindowID: ContinuousClock.Instant] = [:]
     private var recentTransitions: [WindowID: ContinuousClock.Instant] = [:]
@@ -101,18 +105,33 @@ final class Hiding {
         history.wasConcealed(window, at: stamp, now: ledger.isConcealed(window, pid: pid))
     }
 
+    /// True while Kosmos is sending hides/minimizes or within a brief settle window after, when
+    /// macOS automatically activates another regular app in Z-order.
+    func isConcealFallback(at stamp: ContinuousClock.Instant) -> Bool {
+        if !inFlightHide.isEmpty || !inFlightMinimize.isEmpty { return true }
+        guard let window = lastConcealWindow, stamp >= window.start else { return false }
+        guard let end = window.end else { return true }
+        return stamp - end <= Self.concealFallbackGrace
+    }
+
     // MARK: Notification & Order-Change Ownership
 
     /// True while Kosmos is hiding, holds hidden, or sent a still-pending hide for `pid`.
     /// Promotes a pending hide to confirmed when the notification arrives late, suppressing Cmd-H parking.
     func ownsHideEvent(_ pid: pid_t) -> Bool {
-        if inFlightHide.contains(pid) { return true }
+        if inFlightHide.contains(pid) {
+            observedHides.insert(pid)
+            return true
+        }
         return ledger.noteObservedHidden(app: pid)
     }
 
     /// True if an unhide notification for `pid` belongs to Kosmos's own `unhide()`.
     func consumeUnhideEvent(_ pid: pid_t, at now: ContinuousClock.Instant = .now) -> Bool {
-        if inFlightUnhide.contains(pid) { return true }
+        if inFlightUnhide.contains(pid) {
+            observedUnhides.insert(pid)
+            return true
+        }
         if let stamp = recentUnhides[pid], now - stamp <= Self.notificationGrace {
             recentUnhides[pid] = nil
             return true
@@ -276,7 +295,7 @@ final class Hiding {
                 guard recoveryGeneration == generation else { return (revealedWindows, false) }
                 for id in allIDs { inFlightMinimize[id] = nil }
                 let unconfirmed = upcomingMin.filter { id, pid in
-                    confirmed[id] == nil && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+                    confirmed[id] == nil && !Self.isProcessGone(pid)
                 }
                 if !unconfirmed.isEmpty { allConfirmed = false }
                 ledger.commitReveal(minimizedBeforeUnhide: confirmed, pendingMinimizedBeforeUnhide: unconfirmed)
@@ -291,12 +310,13 @@ final class Hiding {
         // 1b. Unhide apps.
         if !reveal.unhideApps.isEmpty {
             let unhidePIDs = reveal.unhideApps
+            observedUnhides.subtract(unhidePIDs)
             inFlightUnhide.formUnion(unhidePIDs)
             var unhiddenWinIDs: [WindowID] = []
             for pid in unhidePIDs {
                 let wins = (environment?.windowsOfApp(pid) ?? []).filter { !ledger.isWindowMinimized($0) }
                 unhiddenWinIDs += wins
-                _ = NSRunningApplication(processIdentifier: pid)?.unhide()
+                _ = Self.runningApp(pid)?.unhide()
             }
             stampTransition(unhiddenWinIDs)
             history.changed(unhiddenWinIDs, concealed: false, at: .now)
@@ -305,6 +325,7 @@ final class Hiding {
             let now = ContinuousClock.now
             for pid in unhidePIDs {
                 inFlightUnhide.remove(pid)
+                observedUnhides.remove(pid)
                 if confirmedApps.contains(pid) { recentUnhides[pid] = now }
             }
             if confirmedApps.count < unhidePIDs.count { allConfirmed = false }
@@ -345,6 +366,7 @@ final class Hiding {
 
         // Mark in-flight and publish the record BEFORE sending any OS hide or minimize so a crash
         // or handover mid-switch never drops an in-flight conceal from the record.
+        observedHides.subtract(hidePIDs)
         inFlightHide.formUnion(hidePIDs)
         inFlightMinimize.merge(minOwners) { _, new in new }
         guard publishCurrentRecord() else {
@@ -358,8 +380,9 @@ final class Hiding {
         for pid in hidePIDs { allConcealingWindows += environment?.windowsOfApp(pid) ?? [] }
         stampTransition(allConcealingWindows)
         history.changed(allConcealingWindows, concealed: true, at: .now)
+        lastConcealWindow = (start: .now, end: nil)
 
-        for pid in hidePIDs { _ = NSRunningApplication(processIdentifier: pid)?.hide() }
+        for pid in hidePIDs { _ = Self.runningApp(pid)?.hide() }
 
         async let confirmedApps = hidePIDs.isEmpty ? Set<pid_t>() : waitForHiddenState(hidePIDs, hidden: true)
         async let confirmedMin = conceal.minimizeWindows.isEmpty
@@ -368,16 +391,16 @@ final class Hiding {
 
         let (appsDone, minDone) = await (confirmedApps, confirmedMin)
         guard recoveryGeneration == generation else { return false }
+        lastConcealWindow?.end = .now
         inFlightHide.subtract(hidePIDs)
+        observedHides.subtract(hidePIDs)
         for id in minIDs { inFlightMinimize[id] = nil }
 
         // Keep sent-but-unconfirmed hides and minimizes pending in the ledger so Kosmos still
         // owns them when a stalled app catches up, and keeps them in the recovery record.
-        let failedApps = Set(hidePIDs).subtracting(appsDone).filter {
-            NSRunningApplication(processIdentifier: $0)?.isTerminated == false
-        }
+        let failedApps = Set(hidePIDs).subtracting(appsDone).filter { !Self.isProcessGone($0) }
         let failedMinOwners = minOwners.filter { id, pid in
-            minDone[id] == nil && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+            minDone[id] == nil && !Self.isProcessGone(pid)
         }
         ledger.commitConceal(hiddenApps: appsDone, minimizedWindows: minDone,
                              pendingHiddenApps: failedApps, pendingMinimizedWindows: failedMinOwners)
@@ -416,6 +439,20 @@ final class Hiding {
         }
     }
 
+    /// `NSRunningApplication(processIdentifier:)` can transiently return nil for a live app
+    /// (docs/inventory.md), so fall back to `NSWorkspace.shared.runningApplications`.
+    private static func runningApp(_ pid: pid_t) -> NSRunningApplication? {
+        NSRunningApplication(processIdentifier: pid)
+            ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
+    }
+
+    /// True only when the app is confirmed terminated or the kernel reports ESRCH, so a
+    /// transient LaunchServices nil never drops a live app from hide ownership or the record.
+    private static func isProcessGone(_ pid: pid_t) -> Bool {
+        if let app = runningApp(pid) { return app.isTerminated }
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
     private func waitForHiddenState(_ pids: [pid_t], hidden: Bool) async -> Set<pid_t> {
         var pending = Set(pids)
         var confirmed: Set<pid_t> = []
@@ -424,12 +461,13 @@ final class Hiding {
         var retried = false
         while !pending.isEmpty {
             for pid in Array(pending) {
-                guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+                if Self.isProcessGone(pid) {
                     pending.remove(pid)
                     if !hidden { confirmed.insert(pid) }
                     continue
                 }
-                if app.isHidden == hidden {
+                let notified = hidden ? observedHides.contains(pid) : observedUnhides.contains(pid)
+                if notified || Self.runningApp(pid)?.isHidden == hidden {
                     pending.remove(pid)
                     confirmed.insert(pid)
                 }
@@ -437,7 +475,7 @@ final class Hiding {
             if pending.isEmpty || ContinuousClock.now >= deadline { break }
             if !hidden, !retried, ContinuousClock.now - start >= .milliseconds(200) {
                 retried = true
-                for pid in pending { _ = NSRunningApplication(processIdentifier: pid)?.unhide() }
+                for pid in pending { _ = Self.runningApp(pid)?.unhide() }
             }
             try? await Task.sleep(for: .milliseconds(5))
         }
@@ -463,6 +501,9 @@ final class Hiding {
         inFlightUnhide.removeAll()
         inFlightMinimize.removeAll()
         inFlightUnminimize.removeAll()
+        observedHides.removeAll()
+        observedUnhides.removeAll()
+        lastConcealWindow = nil
         reloadLedgerFromRecord()
         for job in dropped { job.done(.cancelled, Timing()) }
         return outcome
@@ -474,7 +515,7 @@ final class Hiding {
     func adopt() -> (Recovery.Outcome, Adoption) {
         let outcome = Recovery.run(file: record) { liveApps, liveWindows in
             var keepApps: Set<ProcessIdentity> = []
-            for identity in liveApps where NSRunningApplication(processIdentifier: identity.pid)?.isHidden == true {
+            for identity in liveApps where Self.runningApp(identity.pid)?.isHidden == true {
                 keepApps.insert(identity)
             }
             var keepWindows: Set<RecoveryRecord.MinimizedWindow> = []

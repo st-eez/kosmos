@@ -58,6 +58,10 @@ private struct Replay {
     var otherDisplayWorkspaces: Set<String> = []
     /// Apps whose changes no input of the user's made, as an agent's `open -a` (OwnInput).
     var openedByAgents: Set<Int32> = []
+    /// Apps the user directly clicked inside (`OwnInput.Cause.inApp(.click)`).
+    var directClickedApps: Set<Int32> = []
+    /// True while Hiding is concealing an app or within the post-conceal fallback settle window.
+    var concealFallback = false
     let log = Log()
 
     var facts: KeyReportIntake.Facts {
@@ -65,6 +69,7 @@ private struct Replay {
         let conceals = conceals, left = left, log = log, leftButtonDown = leftButtonDown, pickedAway = pickedAway
         let pressedJustBefore = pressedJustBefore, launched = launchedSinceEmptyWorkspaceKeyed
         let otherDisplay = otherDisplayWorkspaces, openedByAgents = openedByAgents
+        let directClickedApps = directClickedApps, concealFallback = concealFallback
         return KeyReportIntake.Facts(
             workspace: { windows[$0]?.workspace }, isShown: { shown.contains($0) }, isParked: { parked.contains($0) },
             closedByApp: { closedByApp.contains($0) },
@@ -75,7 +80,12 @@ private struct Replay {
                                      activation: { (pickedAway ? commandTab : click, onDock: false) }),
             userPressedJustBefore: { pressedJustBefore }, launchedSinceEmptyWorkspaceKeyed: { launched.contains($0) },
             onFocusedDisplay: { windows[$0].map { !otherDisplay.contains($0.workspace) } ?? true },
-            userCause: { app, _ in openedByAgents.contains(app) ? nil : .opener(.key(target: 0), ago: .zero, beforeLaunch: false) },
+            concealFallback: { _ in concealFallback },
+            userCause: { app, _ in
+                if openedByAgents.contains(app) { return nil }
+                if directClickedApps.contains(app) { return .inApp(.click(target: app), ago: .zero) }
+                return .opener(.key(target: 0), ago: .zero, beforeLaunch: false)
+            },
             note: { log.notes.append($0) })
     }
 
@@ -797,4 +807,22 @@ private struct Replay {
     replay.reports.requestDropped(.window(1), at: ms(20))
     #expect(replay.heard(.window(2), from: helium, at: 30) == .adopt(2, bringsPointer: false))
     #expect(replay.heard(.window(1), from: ghostty, at: 40) == .adopt(1, bringsPointer: false))
+}
+
+@Test func concealFallbackActivationOnEmptyWorkspaceIsRejectedInsteadOfJumpingMonitors() {
+    // Switching display 3 from Outlook (ws 9) to empty ws 0 hides Outlook, and macOS
+    // immediately activates Helium on display 1 (ws 2) or Finder with no window.
+    var replay = Replay(windows: [465: ("2", helium), 1283: ("9", preview)], shown: ["2", "0"], concealed: [1283])
+    replay.otherDisplayWorkspaces = ["2"]
+    replay.intent = .noWindow
+    replay.concealFallback = true
+    replay.pressedJustBefore = true
+    replay.command(at: 0)
+    // macOS activates Helium on monitor 1 during Phase 3 hide -> must reassert empty workspace, not adopt!
+    #expect(replay.heard(.window(465), from: helium, at: 60) == .requestFocus(retry: false))
+    // macOS activates Finder (no key window) during Phase 3 hide -> must re-key empty workspace even if userPressedJustBefore.
+    #expect(replay.heard(.noWindow, from: finder, at: 70) == .keyEmptyWorkspaceAgain(app: finder))
+    // A direct user click inside Helium still adopts it.
+    replay.directClickedApps = [helium]
+    #expect(replay.heard(.window(465), from: helium, at: 80) == .adopt(465, bringsPointer: false))
 }

@@ -47,11 +47,15 @@ public struct OwnInput: Sendable {
     /// Spotify about 100 ms after its key, so a hotkey's key is judged at the read, not at
     /// the activation's stamp (docs/focus.md).
     static let twinWait: Duration = .milliseconds(10)
+    /// Matches a Kosmos-handled Carbon hotkey against its session tap keyDown.
+    static let ownHotkeyMatch: Duration = .milliseconds(50)
 
     private var presses: [(at: ContinuousClock.Instant, press: Press)] = []
     /// The user's key downs by event time, which a key's copies at both taps share
     /// (docs/focus.md).
     private var keys: [UInt64: (at: ContinuousClock.Instant, reachedApp: Bool)] = [:]
+    /// Stamps of Carbon hotkeys handled by Kosmos itself (not a launcher like Raycast).
+    private var ownHotkeys: [ContinuousClock.Instant] = []
     private var heard = false
 
     public init() {}
@@ -83,6 +87,13 @@ public struct OwnInput: Sendable {
         add(.key(target: target), at: stamp)
     }
 
+    /// Records a hotkey that Kosmos itself handled so it is not mistaken for a third-party
+    /// launcher hotkey that activates another app.
+    public mutating func heardOwnHotkey(at stamp: ContinuousClock.Instant) {
+        ownHotkeys.removeAll { stamp - $0 > Self.kept }
+        ownHotkeys.append(stamp)
+    }
+
     /// The user's last key down, a hotkey's included, for the Command-Tab test
     /// (docs/focus-follows-mouse.md).
     public var lastKey: ContinuousClock.Instant? { keys.values.map(\.at).max() }
@@ -98,7 +109,13 @@ public struct OwnInput: Sendable {
     }
 
     private func pressesWithHotkeys(by now: ContinuousClock.Instant) -> [(at: ContinuousClock.Instant, press: Press)] {
-        let hotkeys = keys.values.filter { !$0.reachedApp && now - $0.at >= Self.twinWait }
+        let hotkeys = keys.values.filter { key in
+            !key.reachedApp && now - key.at >= Self.twinWait
+                && !ownHotkeys.contains { own in
+                    let delta = own < key.at ? key.at - own : own - key.at
+                    return delta <= Self.ownHotkeyMatch
+                }
+        }
         return (presses + hotkeys.map { ($0.at, Press.hotkey) }).sorted { $0.at < $1.at }
     }
 

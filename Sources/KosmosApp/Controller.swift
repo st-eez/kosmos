@@ -1,4 +1,5 @@
 import AppKit
+import CKosmos
 import KosmosCore
 import KosmosRecovery
 import KosmosSkyLight
@@ -231,6 +232,7 @@ final class Controller {
 
     /// Nil when the command ran, or else why it did not.
     func run(_ command: Command, received: ContinuousClock.Instant, from source: CommandSource) -> String? {
+        if source == .hotkey { inputTap?.markOwnHotkey(at: received) }
         guard !sessionLocked else { return "the session is locked" }
         if case .focusFollowsMouse(let change) = command {
             focusFollowsMouse.enabled = switch change {
@@ -485,7 +487,17 @@ final class Controller {
                 }
                 // Only after the focus request. A stale switch's reveal is checked by the switch
                 // that replaced it.
-                if batch.number == self.order.lastNumber { self.bringFloatingHome() }
+                if batch.number == self.order.lastNumber {
+                    // Hiding the outgoing regular app while switching to an empty workspace causes
+                    // macOS to activate another regular app (e.g. Finder or another display's app).
+                    // Re-key Kosmos's empty workspace window if focus left Kosmos.
+                    if self.session.intent == .noWindow,
+                       (timing.hiddenApps > 0 || timing.minimizedWindows > 0),
+                       kosmos_front_pid() != getpid() {
+                        self.requestFocus(.noWindow)
+                    }
+                    self.bringFloatingHome()
+                }
             }
         )
     }

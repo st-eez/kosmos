@@ -67,6 +67,12 @@ final class InputTap: Sendable {
         }
     }
 
+    /// Records a Carbon hotkey handled by Kosmos itself so it is not treated as an app-opening
+    /// launcher hotkey.
+    func markOwnHotkey(at stamp: ContinuousClock.Instant) {
+        input.withLock { $0.heardOwnHotkey(at: stamp) }
+    }
+
     /// Live, where HID's event state comes in 500 ms batches on macOS 27.2.1
     /// (docs/focus-follows-mouse.md).
     func secondsSinceKey() -> Double? {
