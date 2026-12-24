@@ -17,12 +17,6 @@ final class Borders {
     private(set) var accent = Borders.readAccent()
     private(set) var red = Borders.readRed()
     var onAccentChange: (@MainActor () -> Void)?
-    /// Hands Slides the border windows whose rings each sliding target's display frames move.
-    var onRings: (@MainActor ([WindowID: HandedRing]) -> Void)?
-    /// The windows whose rings went to Slides last.
-    private var handed: [BorderWindow] = []
-    /// The borders of the sliding targets as last shown.
-    private var sliding: [WindowID: ShownBorder] = [:]
     private var appearance: NSKeyValueObservation?
 
     init() {
@@ -61,18 +55,11 @@ final class Borders {
         return read
     }
 
-    /// `held`: the windows Slides holds for their rings. `fullscreen`: the displays that may
-    /// show a native fullscreen Space (docs/borders.md).
-    func show(_ shown: [WindowID: ShownBorder], held: Set<WindowID> = [], fullscreen: Set<DisplayID> = []) {
-        sliding = shown.filter(\.value.sliding)
-        for step in pool.show(shown, held: held, fullscreen: fullscreen, make: { BorderWindow(display: $0, frame: $1) }) {
+    /// `fullscreen`: the displays that may show a native fullscreen Space (docs/borders.md).
+    func show(_ shown: [WindowID: ShownBorder], fullscreen: Set<DisplayID> = []) {
+        for step in pool.show(shown, held: [], fullscreen: fullscreen, make: { BorderWindow(display: $0, frame: $1) }) {
             apply(step)
         }
-    }
-
-    /// Whether the target's ring shows, which its slide's first display frame waits for.
-    func showsRing(of target: WindowID) -> Bool {
-        !pool.ordered(below: target).isEmpty
     }
 
     private func apply(_ step: BorderPool<BorderWindow>.Step) {
@@ -86,9 +73,7 @@ final class Borders {
                 """)
         case .clear(let window):
             window.clear()
-        case .ready(let window, let target, let next):
-            orderIn(window, next, below: target, ready: true)
-        case .orderIn(let window, let target, let next):
+        case .ready(let window, let target, let next), .orderIn(let window, let target, let next):
             orderIn(window, next, below: target)
         case .show(let window, let target, let next, let taken):
             // Setting another level can move the border within the stacking order.
@@ -102,51 +87,20 @@ final class Borders {
             // Ordered in there before its move, it would draw on the fullscreen app, and a
             // frame set before the move might take it back to the fullscreen Space.
             pin(window, to: target, thenShow: true)
-        case .hand(let next):
-            hand(next)
+        case .hand:
+            break
         }
     }
 
-    /// While a target slides, its windows' ring frames and opacity are Slides' to set, so each
-    /// lands with its window's transform and never a display frame behind it (docs/borders.md).
-    private func hand(_ next: [WindowID: [BorderWindow]]) {
-        for (target, windows) in next {
-            guard let ring = sliding[target] else { continue }
-            // A display frame can move the ring into a ready window, so each takes the ring's
-            // color, corners and level.
-            for window in windows where window.display != ring.border.display {
-                guard let covered = window.covered else { continue }
-                var ready = ring
-                (ready.border.display, ready.border.displayFrame, ready.alpha) = (window.display, covered, 0)
-                window.show(ready)
-            }
-        }
-        // Main's pending changes to these windows, such as a resize to cover a display, commit
-        // here, before a display frame's transaction on the frames queue could commit them.
-        CATransaction.flush()
-        var rings: [WindowID: HandedRing] = [:]
-        for (target, windows) in next {
-            guard let width = sliding[target]?.border.lineWidth else { continue }
-            let covering = windows.compactMap { window in window.covered.map { (window, $0) } }
-            rings[target] = HandedRing(ring: SlideRing(lineWidth: width, displays: covering.map { Monitor(id: $0.0.display, frame: $0.1) }),
-                                       layers: covering.map { RingLayer(layer: $0.0.ring) })
-        }
-        onRings?(rings)
-        for window in handed { window.handed = false }
-        handed = next.values.flatMap { $0 }
-        for window in handed { window.handed = true }
-    }
-
-    private func orderIn(_ window: BorderWindow, _ next: ShownBorder, below target: WindowID, ready: Bool = false) {
+    private func orderIn(_ window: BorderWindow, _ next: ShownBorder, below target: WindowID) {
         let began = CACurrentMediaTime()
         window.show(next)
         let framed = CACurrentMediaTime()
         window.order(.below, relativeTo: Int(target))
         pin(window, to: target, thenShow: false)
         bordersLog.debug("""
-            border \(window.windowNumber) of \(target) ordered in on display \(window.display)\
-            \(ready ? " ready for the slide" : "", privacy: .public): framed in \
-            \((framed - began) * 1000, format: .fixed(precision: 2)) ms, ordered below it in \
+            border \(window.windowNumber) of \(target) ordered in on display \(window.display): \
+            framed in \((framed - began) * 1000, format: .fixed(precision: 2)) ms, ordered below it in \
             \(ms(since: framed), format: .fixed(precision: 2)) ms
             """)
     }
@@ -181,7 +135,6 @@ final class Borders {
                 guard let next = self.pool.moved(window, of: target) else { return }
                 window.show(next)
                 window.order(.below, relativeTo: Int(target))
-                if next.sliding, let hand = self.pool.handOff() { self.apply(hand) }
             }
         }
     }
@@ -194,8 +147,6 @@ private func ms(since began: Double) -> Double { (CACurrentMediaTime() - began) 
 private final class BorderWindow: NSWindow {
     let display: DisplayID
     let ring = CALayer()
-    /// Its ring's frame and opacity are Slides' to set while its target slides.
-    var handed = false
     private var shown: ShownBorder?
 
     /// `frame` is its display's, in Accessibility's coordinates.
@@ -224,9 +175,6 @@ private final class BorderWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// The display it covers while its target slides.
-    var covered: CGRect? { shown?.sliding == true ? shown?.border.displayFrame : nil }
-
     /// Into its pool. macOS can move a window ordered out, as off a display that goes, so its
     /// next show sets everything again.
     func putBack() {
@@ -234,7 +182,6 @@ private final class BorderWindow: NSWindow {
         shown = nil
     }
 
-    /// Draws nothing, ordered in where it is.
     func clear() {
         guard var next = shown else { return }
         next.alpha = 0
@@ -246,30 +193,25 @@ private final class BorderWindow: NSWindow {
         let previous = shown
         shown = next
         let border = next.border
-        let frame = next.sliding ? border.displayFrame : border.frame
+        let frame = border.frame
         let appKitFrame = NSScreen.flipped(frame)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if self.frame.size != appKitFrame.size {
             setFrame(appKitFrame, display: false)
         } else if self.frame.origin != appKitFrame.origin {
-            // A tenth of a resize's cost (kosmos-probe borders).
             setFrameOrigin(appKitFrame.origin)
         }
         if level.rawValue != Int(next.level) { level = NSWindow.Level(rawValue: Int(next.level)) }
-        let slideSets = next.sliding && handed
-        // In the layer's coordinates, from the window's bottom left.
-        if !slideSets {
-            ring.frame = CGRect(x: border.ring.minX - frame.minX, y: frame.maxY - border.ring.maxY,
-                                width: border.ring.width, height: border.ring.height)
-        }
+        ring.frame = CGRect(x: border.ring.minX - frame.minX, y: frame.maxY - border.ring.maxY,
+                            width: border.ring.width, height: border.ring.height)
         ring.cornerRadius = border.cornerRadius
         ring.borderWidth = border.lineWidth
         if previous?.border.color != border.color {
             let color = border.color
             ring.borderColor = CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
         }
-        if !slideSets { ring.opacity = Float(next.alpha) }
+        ring.opacity = Float(next.alpha)
         CATransaction.commit()
     }
 }

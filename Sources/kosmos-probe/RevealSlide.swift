@@ -40,6 +40,7 @@
 //                                   and exits rather than ask. A crash leaves both Spaces, empty.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosCore
 import KosmosSkyLight
 import Synchronization
@@ -355,9 +356,7 @@ private struct RevealTrial {
                 if !land(end) { print("  the write to B did not land in 0.5 s") }
                 trial.states.append(state("written to B while concealed"))
             }
-            // Kosmos's batch for this reveal, confirmed as Hiding confirms one.
-            let batch = ConcealLedger(entries: [window: holding]).batch(show: [window], hide: [], into: holding,
-                                                                        isOnAnySpace: { SkyLight.spaces(of: $0)?.isEmpty == false })
+            let needsAdd = SkyLight.spaces(of: window)?.isEmpty != false
             follower.hold(showing: rest, at: rowFrame() ?? rest)
             // A random point of the refresh, as a command's.
             pumpEvents(0.1 + Double.random(in: 0..<(1 / Double(rate))))
@@ -369,41 +368,37 @@ private struct RevealTrial {
                     write(end)
                 }
             }
-            /// As Hiding sends a batch: a window on no ordinary Space is added to one first,
-            /// exclusively, and leaves the holding Space once the add landed. Then the batch is
-            /// confirmed as Hiding confirms one.
             func remove() {
                 let removal = CACurrentMediaTime()
-                var removals = batch.removals
-                if !batch.adds.isEmpty {
+                var shouldRemove = true
+                if needsAdd {
                     let displays = Displays.current()
                     guard let ordinary = displays.ordinarySpace(original: nil) else { return print("  no ordinary Space") }
                     kosmos_add_windows(ordinary, &ids, 1, true)
                     _ = kosmos_barrier(holding)
-                    removals = batch.removals(landed: displays.isInOrdinarySpace)
-                    trial.added = displays.isInOrdinarySpace(window)
+                    shouldRemove = displays.isInOrdinarySpace(window)
+                    trial.added = shouldRemove
                 }
-                let sent = removals
+                let doRemove = shouldRemove
                 let send: @Sendable () -> Void = {
-                    for (space, windows) in sent {
-                        var list = windows
-                        kosmos_remove_windows(space, &list, list.count)
-                    }
+                    guard doRemove else { return }
+                    var list = [window]
+                    kosmos_remove_windows(holding, &list, list.count)
                 }
-                // Kosmos adds on the main thread and removes on its bridge queue.
                 if mode == .write { bridge.sync(execute: send) } else { send() }
                 let deadline = CACurrentMediaTime() + 0.01
-                func members() -> [SpaceID: Set<WindowID>] {
-                    SkyLight.windows(in: holding).map { [holding: Set($0)] } ?? [:]
+                func isDone() -> Bool {
+                    guard doRemove else { return true }
+                    return SkyLight.windows(in: holding)?.contains(window) == false
                 }
-                var done = batch.isDone(members: members())
+                var done = isDone()
                 while !done && CACurrentMediaTime() < deadline {
                     usleep(100)
-                    done = batch.isDone(members: members())
+                    done = isDone()
                 }
                 if !done {
                     trial.barrier = true
-                    done = kosmos_barrier(holding) && batch.isDone(members: members())
+                    done = kosmos_barrier(holding) && isDone()
                 }
                 if done { trial.confirmed = (CACurrentMediaTime() - removal) * 1000 }
             }

@@ -54,6 +54,7 @@
 //                                   than ask. A crash leaves the Space, empty.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import CoreMedia
 import KosmosCore
 @preconcurrency import ScreenCaptureKit

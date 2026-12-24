@@ -7,6 +7,8 @@ import ServiceManagement
 final class StatusItem: NSObject, NSMenuDelegate {
     var accessibilityMissing = false { didSet { updateImage() } }
     var problems: [String] = [] { didSet { updateImage() } }
+    /// Informational menu notes that do not flip the status bar icon to a warning octagon.
+    var notes: [String] = []
     var secureInput: SecureInput? { didSet { updateImage() } }
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -64,6 +66,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
             menu.addItem(withTitle: "Until it is off, alt and alt-shift bindings on letter, digit and punctuation keys do nothing",
                          action: nil, keyEquivalent: "")
         }
+        for note in notes { menu.addItem(withTitle: note, action: nil, keyEquivalent: "") }
         for problem in problems.prefix(8) { menu.addItem(withTitle: problem, action: nil, keyEquivalent: "") }
         if problems.count > 8 { menu.addItem(withTitle: "and \(problems.count - 8) more in the log", action: nil, keyEquivalent: "") }
         menu.addItem(.separator())

@@ -106,18 +106,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         let handingOver = handover.handsOver(at: .now, guardianReady: guardian.isReady)
         server?.stop()
-        // Its window goes back into the holding Space ahead of the handover or recovery below.
+        // Any active peek re-conceals ahead of handover or quit recovery below.
         controller?.peekGiveWay(nil, .quit)
         // The last second of changes has no write yet.
         controller?.writeLayout(wait: true)
-        // Slides end first, so recovery finds the pool's Spaces empty.
-        controller?.slides?.endAll("at quit")
         if handingOver, let hiding {
             hiding.handOver()
             log.notice("quit: the record is left to the Kosmos that starts next")
             return
         }
-        // Through Hiding when it exists, so batches still queued land first.
+        // Clear pending queue and restore all recorded hidden apps and minimized windows.
         let outcome = hiding?.recoverNow() ?? record.map { Recovery.run(file: $0) }
         if let outcome { log.notice("quit recovery: \(String(describing: outcome), privacy: .public)") }
     }
@@ -258,9 +256,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let gap = lastScreenChange.map { String(format: ", %.0f ms after the one before", (now - $0).milliseconds) } ?? ""
         lastScreenChange = now
         log.notice("screen parameters changed: \(NSScreen.screens.count) displays\(gap, privacy: .public)")
-        // A gone display's link stops firing, so its slides would hold their windows displaced
-        // until the change applies (docs/geometry.md).
-        controller?.slides?.endAll("at a display change")
         // A frame past an edge can lie on a display that arrives, so peeks end and wait for the
         // apply (docs/hiding.md).
         controller?.peekGiveWay(nil, .displaysChanged)
@@ -311,8 +306,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.mouseFollowsFocus = config.mouseFollowsFocus
         controller.focusFollowsMouse = config.focusFollowsMouse
         controller.mouseModifier = config.mouseModifier
-        controller.animations = config.animations
         controller.borders = config.borders
+        updateProblems()
         var messages = loaded.errors + loaded.warnings
         let hotkeys = self.hotkeys ?? Hotkeys(layoutProblems: { [weak self] in self?.showHotkeyProblems($0) }) { [weak self] binding in
             self?.controller?.endDrag()
@@ -333,8 +328,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateProblems() {
-        let missing = SkyLight.missingBridgedOperation.map { "This macOS lacks \($0), so Kosmos hides no windows" }
-        statusItem?.problems = configProblems + hotkeyProblems + [missing, hidingProblem, focusProblem].compactMap { $0 }
+        statusItem?.notes = config.animations ? ["Slide animations are unavailable on macOS 27.3+"] : []
+        statusItem?.problems = configProblems + hotkeyProblems + [hidingProblem, focusProblem].compactMap { $0 }
     }
 
     /// Ceiling: a second holder's enable, or a release while another holder remains, sends no

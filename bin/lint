@@ -12,7 +12,16 @@ import sys
 
 MAX_PROD_LINES = 1000
 
-PROBE_PREFIX = "Sources/kosmos-probe/"
+PROBE_PREFIXES = (
+    "Sources/kosmos-probe/",
+    "Sources/CKosmosSweep/",
+)
+
+BRIDGED_SPACE_RE = re.compile(
+    r"\b(?:SLSBridged\w*Operation|kosmos_holding_\w+|kosmos_float_space_\w+|"
+    r"kosmos_add_windows|kosmos_remove_windows|kosmos_barrier|"
+    r"kosmos_space_(?:level|set_transform|set_alpha|destroy|read)|kosmos_bridge_missing)\b"
+)
 
 CORE_FORBIDDEN_IMPORTS = {
     "AppKit",
@@ -46,8 +55,6 @@ HIDING_OWNER_PREFIXES = (
 UNCHECKED_SENDABLE_ALLOWLIST = {
     "Sources/KosmosApp/RunLoopExecutor.swift",
     "Sources/KosmosApp/FocusKillSwitch.swift",
-    "Sources/KosmosApp/Slides.swift",
-    "Sources/KosmosApp/Hiding.swift",
 }
 
 # Exact non-SwiftPM source files compiled by script/check-app-worker.sh.
@@ -65,7 +72,11 @@ _SCANNER_BIN: Path | None = None
 
 
 def is_prod_source(rel: str) -> bool:
-    return rel.endswith(".swift") and rel.startswith("Sources/") and not rel.startswith(PROBE_PREFIX)
+    return rel.endswith(".swift") and rel.startswith("Sources/") and not rel.startswith(PROBE_PREFIXES)
+
+
+def is_prod_code_file(rel: str) -> bool:
+    return rel.startswith("Sources/") and not rel.startswith(PROBE_PREFIXES) and rel.endswith((".swift", ".m", ".c", ".h"))
 
 
 def ensure_syntax_scanner() -> Path:
@@ -174,6 +185,18 @@ def check_repo(root: Path, files: list[str] | None = None, owned_files: set[str]
                     "Add it to a declared target or remove the orphan file."
                 )
 
+        # 1b. Bridged Space operations are disabled on macOS 27.3+ and banned in production code.
+        if is_prod_code_file(rel):
+            for lineno, line in enumerate(full.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+                if line.lstrip().startswith("//"):
+                    continue
+                match = BRIDGED_SPACE_RE.search(line)
+                if match:
+                    findings.append(
+                        f"{rel}:{lineno} kosmos/no-bridged-spaces: bridged Space symbol '{match.group(0)}' is banned in production targets "
+                        "(disabled on macOS 27.3+). Keep legacy bridged probes in Sources/CKosmosSweep/ and Sources/kosmos-probe/."
+                    )
+
         if not rel.endswith(".swift"):
             continue
 
@@ -217,7 +240,7 @@ def check_repo(root: Path, files: list[str] | None = None, owned_files: set[str]
                 findings.append(
                     f"{rel}:{lineno} kosmos/ipc-no-foundation: {rel.split('/')[1]} must stay fast to launch and cannot import {root_mod}."
                 )
-            if root_mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIX):
+            if root_mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIXES):
                 findings.append(
                     f"{rel}:{lineno} kosmos/private-api-boundary: CKosmosSweep is restricted to kosmos-probe."
                 )

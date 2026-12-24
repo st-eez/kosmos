@@ -27,6 +27,7 @@
 //                                   A crash leaves the Spaces, empty.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosCore
 import Synchronization
 

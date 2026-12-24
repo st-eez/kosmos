@@ -83,17 +83,6 @@ final class Controller {
     /// While locked, Kosmos writes no frames, hides nothing, requests no focus and takes no
     /// command; resync catches up (docs/inventory.md).
     var sessionLocked: Bool { inventory.sessionLocked }
-    /// Kept once made, as the recovery record holds its Spaces.
-    var slides: Slides?
-    var animations = false {
-        didSet {
-            if animations, managing, slides == nil {
-                slides = Slides(hiding: hiding)
-                slides?.onChange = { [weak self] in self?.updateBorders() }
-            }
-            if !animations { slides?.endAll("as animations turned off") }
-        }
-    }
     var borders: BorderSettings? = BorderSettings() {
         didSet { if borders != oldValue { updateBorders() } }
     }
@@ -124,8 +113,17 @@ final class Controller {
         profile = setup.profile
         self.barDisplays = barDisplays
         inventory.onEvent = { [weak self] event in self?.handle(event) }
+        inventory.isKosmosConcealed = { [weak self] id, pid in
+            self?.hiding.isConcealedOrConcealing(id, pid: pid) == true
+        }
+        inventory.onAppExited = { [weak self] pid in self?.hiding.forgetExited(pid) }
+        hiding.environment = Hiding.Environment(
+            demands: { [weak self] in self?.concealDemands() ?? ([:], [], [:]) },
+            worker: { [inventory] in inventory.worker($0) },
+            windowsOfApp: { [weak self] in self?.windowsOfApp($0) ?? [] },
+            onRevealed: { [inventory] in inventory.clearDepartures($0) }
+        )
         borderWindows.onAccentChange = { [weak self] in self?.updateBorders() }
-        borderWindows.onRings = { [weak self] rings in self?.slides?.hand(rings) }
         watchLeftButton()
         makeInputTap()
         for monitor in session.monitors { _ = emptyWorkspace(on: monitor) }
@@ -157,32 +155,29 @@ final class Controller {
         let (outcome, adoption) = hiding.adopt()
         self.adoption = adoption
         controllerLog.notice("startup: \(String(describing: outcome), privacy: .public)")
-        if !adoption.kept.isEmpty { after(Self.admissionBound) { $0.revealUnadmitted() } }
+        if !adoption.isEmpty { after(Self.admissionBound) { $0.revealUnadmitted() } }
     }
 
     /// Every window was back 68 ms after the start at the launch of September 26, 2026, 02:08:38
     /// (live log), and an Accessibility call to an app that does not answer times out in 1 s.
     private static let admissionBound: Duration = .seconds(5)
 
-    /// A window taken over that no admission placed, as one whose app never answered, would stay
-    /// concealed with no workspace to show it, so it shows where it is.
+    /// An adopted hidden app or minimized window that no admission placed, as one whose app
+    /// never answered, would stay concealed with no workspace to show it, so release the
+    /// adoption hold and reconcile through the normal Hiding queue.
     private func revealUnadmitted() {
-        let (windows, displays) = adoption.reveal(concealed: hiding.isConcealed) { id in
-            inventory.windows[id].flatMap { session.display(under: $0.frame) }
-        }
+        let (apps, windows) = adoption.reveal(isAppConcealed: hiding.isAppConcealed,
+                                              isWindowMinimized: hiding.isWindowMinimized)
         adoption = Adoption()
-        guard !windows.isEmpty else { return }
-        controllerLog.notice("taken over and never admitted, so revealed: \(windows, privacy: .public)")
-        hiding.apply(show: windows, on: displays, hide: [], stripping: []) { outcome, _ in
-            if case .failed = outcome { controllerLog.error("the reveal of the windows never admitted failed; recovery ran") }
-        }
+        guard !apps.isEmpty || !windows.isEmpty else { return }
+        controllerLog.notice("taken over and never admitted, so revealed: apps \(apps, privacy: .public), windows \(windows, privacy: .public)")
+        reconcileHiding()
     }
 
     /// `cause`: why, which ends every peek, as the resync lays out the workspaces again.
     func apply(_ setup: Setup, barDisplays: [DisplayID: BarSnapshot.Display], cause: Peeks.Outcome) {
         peekGiveWay(nil, cause)
         peeking.displaysChanging = false
-        slides?.endAll("at a reload, a display change, a wake or an unlock")
         rules = setup.rules
         profile = setup.profile
         self.barDisplays = barDisplays
@@ -295,8 +290,7 @@ final class Controller {
     /// `floatingCheck` runs the floating check for an empty plan too, as a floating window
     /// admitted to a workspace with no tiles plans nothing.
     func execute(_ plan: Session.Plan, since received: ContinuousClock.Instant = .now, fromCommand: Bool = false,
-                         movePointer: Bool = false, floatingCheck: Bool = false, popping: WindowID? = nil) {
-        slides?.keep({ self.session.isVisible($0) }, fullscreen: fullscreenDisplays)
+                 movePointer: Bool = false, floatingCheck: Bool = false) {
         guard managing, !sessionLocked, !plan.isEmpty || floatingCheck else { return publishState() }
         let resyncs = needsResync && !(plan.show.isEmpty && plan.hide.isEmpty)
         let windows = resyncs ? session.resyncPlan(layingOutHidden: false) : plan
@@ -304,13 +298,9 @@ final class Controller {
         if resyncs { needsResync = false }
         // Ended first, so their batches go ahead of this plan's (docs/hiding.md).
         if !peeking.peeks.isEmpty { peeksGiveWay(show: show, hide: hide, resync: resyncs) }
-        let taken = session.entering(show: show, hide: hide, frames: plan.frames.keys,
-                                     concealed: hiding.isConcealedOrConcealing,
-                                     display: { inventory.windows[$0].flatMap { session.display(under: $0.frame) } })
-        let motions = motions(for: plan, show: show, hide: hide, taken: Set(taken), popping: popping)
-        // One that slides shows where it showed until its write lands, so it needs no conceal
-        // first (docs/hiding.md).
-        let entering = taken.filter { motions[$0] == nil }
+        let entering = session.entering(show: show, hide: hide, frames: plan.frames.keys,
+                                        concealed: { self.isConcealedOrConcealing($0) },
+                                        display: { inventory.windows[$0].flatMap { session.display(under: $0.frame) } })
         // Before the writes, which wait for the batches that conceal their windows.
         let added = order.add(show: show, hide: hide, entering: entering).map(\.number)
         // One that shows nothing and asks for no focus, as the conceal of a window an agent
@@ -327,7 +317,7 @@ final class Controller {
         for id in plan.show where plan.frames[id] != nil {
             if let frame = knownFrame(id) { _ = rewritesTile(id, seen: frame) }
         }
-        let written = writeFrames(plan.frames, sliding: motions)
+        let written = writeFrames(plan.frames)
         flashSpills(plan.frames, written: written)
         if movePointer { centerPointer() }
         if show.isEmpty && hide.isEmpty {
@@ -347,17 +337,69 @@ final class Controller {
         var held: ContinuousClock.Instant?
     }
 
+    func pid(of window: WindowID) -> pid_t? {
+        owner[window] ?? inventory.windows[window]?.pid
+    }
+
+    func isConcealed(_ window: WindowID) -> Bool {
+        hiding.isConcealed(window, pid: pid(of: window))
+    }
+
+    func isConcealedOrConcealing(_ window: WindowID) -> Bool {
+        hiding.isConcealedOrConcealing(window, pid: pid(of: window))
+    }
+
+    /// Computes per-app visible/hidden demands from the current session, active peek, fullscreen
+    /// windows, dragged windows, unmanaged visible AX windows, and startup adoption holds.
+    func concealDemands() -> (demands: [pid_t: ConcealLedger.AppDemand],
+                              holdingApps: Set<pid_t>, holdingWindows: [WindowID: pid_t]) {
+        var byPID: [pid_t: ConcealLedger.AppDemand] = [:]
+        let peeked = peeking.revealedWindow
+        for name in session.names {
+            let shown = session.isShown(name)
+            for id in session.windows(of: name) {
+                guard let pid = pid(of: id) else { continue }
+                var demand = byPID[pid] ?? ConcealLedger.AppDemand()
+                if shown || id == peeked {
+                    demand.wantedVisible.insert(id)
+                } else {
+                    demand.wantedHidden.insert(id)
+                }
+                byPID[pid] = demand
+            }
+        }
+        for id in session.parked(because: .fullscreen) + Array(session.lifted) {
+            guard let pid = pid(of: id) else { continue }
+            var demand = byPID[pid] ?? ConcealLedger.AppDemand()
+            demand.blocksWholeAppHide = true
+            byPID[pid] = demand
+        }
+        for pid in byPID.keys where inventory.hasUnmanagedVisibleAXWindow(of: pid, excluding: tabs.hidden) {
+            byPID[pid]!.blocksWholeAppHide = true
+        }
+        return (byPID, adoption.unadmittedApps, adoption.unadmittedWindows)
+    }
+
+    func windowsOfApp(_ pid: pid_t) -> [WindowID] {
+        owner.filter { $0.value == pid }.map(\.key)
+    }
+
+    /// Re-runs concealment without changing focus (used after an unprompted app self-unhide or
+    /// unminimize on a Kosmos-concealed target, or at the adoption bound).
+    func reconcileHiding() {
+        guard managing, !sessionLocked else { return }
+        hiding.apply { [weak self] _, _ in self?.updateBorders() }
+    }
+
     /// A batch whose revealed windows' writes are still landing waits, with every batch after
-    /// it, until a row shows each write or the Accessibility timeout after it. A plain switch's
-    /// windows have none, and a window that slides shows where it showed until its write lands,
-    /// so such a batch goes at once (docs/hiding.md).
+    /// it, until a row shows each write or the Accessibility timeout after it.
     func sendReadyBatches() {
         guard !sessionLocked, order.isWaiting else { return }
         let now = ContinuousClock.now
         func landing(_ id: WindowID) -> Bool {
             // A backed off app's write waits for the app to answer again.
-            ledger.isLanding(id, at: now) && hiding.isConcealedOrConcealing(id)
-                && owner[id].flatMap(inventory.worker)?.answers != false && slides?.isSliding(id) != true
+            ledger.isLanding(id, at: now) && isConcealedOrConcealing(id)
+                && owner[id].flatMap(inventory.worker)?.answers != false
         }
         order.ready(landing: landing).forEach(send)
         // Checked again when the first write holding the batch times out.
@@ -375,55 +417,54 @@ final class Controller {
         let context = switches.removeValue(forKey: batch.number)!
         let interval = signposter.beginInterval("switch", id: signposter.makeSignpostID())
         let submitted = ContinuousClock.now
-        // A window revealed with no ordinary Space goes to its display's (docs/hiding.md).
-        let displays = Dictionary(uniqueKeysWithValues: show.compactMap { id in
-            session.workspace(of: id).map { (id, session.monitor(of: $0).id) }
-        })
-        // The windows to conceal that lose their ordinary Space, by each app's window
-        // focused last (Session.stripped).
-        let strip = session.stripped(hide) { window in owner[window].flatMap { pid in recent.last { owner[$0] == pid } } }
-        let below = Set(hide.filter { session.workspace(of: $0) == Session.agent })
-        hiding.apply(show: show, on: displays, hide: hide, stripping: strip, below: below) { [weak self] outcome, timing in
-            guard let self else { return }
-            self.intake.forgetPlacedHidden(hide)   // the conceal that placed them hidden is done
-            // Sent only now, so each lands concealed.
-            self.sendWrites(self.order.done(batch.number))
-            self.sendReadyBatches()
-            // Last, as a border's AppKit calls wait on WindowServer while it applies the batch and
-            // would hold up the focus request (docs/borders.md).
-            defer { self.updateBorders() }
-            signposter.endInterval("switch", interval)
-            let bridge = ContinuousClock.now - submitted, total = ContinuousClock.now - context.received
-            controllerLog.notice("""
-                switch to \(self.session.focusedWorkspace, privacy: .public): \(show.count) shown, \(hide.count) hidden \
-                (\(timing.stripped) stripped), \
-                before bridge \(((context.held ?? submitted) - context.received).milliseconds, format: .fixed(precision: 3)) ms, \
-                \(context.held.map { String(format: "held %.3f ms, ", (submitted - $0).milliseconds) } ?? "", privacy: .public)bridge \(bridge.milliseconds, format: .fixed(precision: 3)) ms \
-                (queued \(timing.queued.milliseconds, format: .fixed(precision: 3)), sent \(timing.sent.milliseconds, format: .fixed(precision: 3)), \
-                confirmed \(timing.confirmed.milliseconds, format: .fixed(precision: 3)) \(timing.barrier.map { $0 ? "by barrier" : "by read" } ?? "without reads", privacy: .public), \
-                recovered \(timing.recovered.milliseconds, format: .fixed(precision: 3)), back \(timing.returned.milliseconds, format: .fixed(precision: 3))), \
-                total \(total.milliseconds, format: .fixed(precision: 3)) ms, \(String(describing: outcome), privacy: .public)
-                """)
-            switch outcome {
-            case .confirmed: break
-            case .revealedOnly:
-                controllerLog.error("guardian not ready: windows were revealed but not concealed")
-                self.needsResync = true
-            case .failed:
-                controllerLog.error("switch not confirmed; recovery ran")
-                self.needsResync = true
-                return
+        hiding.apply(
+            beforeConceal: { [weak self] resume in
+                guard let self else { return resume() }
+                // A newer switch focuses for itself (tla/Kosmos.tla, Resume), and for an older one
+                // whose focus it took over when it asks for none.
+                if context.focuses { self.focusOwed = (self.focusOwed ?? false) || context.fromCommand }
+                guard batch.number == self.order.lastNumber, let fromCommand = self.focusOwed else {
+                    return resume()
+                }
+                self.focusOwed = nil
+                self.requestFocus(self.session.intent, fromCommand: fromCommand, done: resume)
+            },
+            done: { [weak self] outcome, timing in
+                guard let self else { return }
+                self.intake.forgetPlacedHidden(hide)
+                self.sendWrites(self.order.done(batch.number))
+                self.sendReadyBatches()
+                // Last, as a border's AppKit calls wait on WindowServer while it applies the batch and
+                // would hold up the focus request (docs/borders.md).
+                defer { self.updateBorders() }
+                signposter.endInterval("switch", interval)
+                let total = ContinuousClock.now - context.received
+                controllerLog.notice("""
+                    switch to \(self.session.focusedWorkspace, privacy: .public): \(show.count) shown, \(hide.count) hidden, \
+                    before hiding \(((context.held ?? submitted) - context.received).milliseconds, format: .fixed(precision: 3)) ms, \
+                    \(context.held.map { String(format: "held %.3f ms, ", (submitted - $0).milliseconds) } ?? "", privacy: .public)\
+                    reveal \(timing.revealed.milliseconds, format: .fixed(precision: 3)) ms \
+                    (\(timing.unhiddenApps) unhid, \(timing.unminimizedWindows) unmin), \
+                    focus \(timing.focused.milliseconds, format: .fixed(precision: 3)) ms, \
+                    conceal \(timing.concealed.milliseconds, format: .fixed(precision: 3)) ms \
+                    (\(timing.hiddenApps) hid, \(timing.minimizedWindows) min), \
+                    total \(total.milliseconds, format: .fixed(precision: 3)) ms, \(String(describing: outcome), privacy: .public)
+                    """)
+                switch outcome {
+                case .confirmed:
+                    break
+                case .revealedOnly:
+                    controllerLog.error("guardian not ready: windows were revealed but not concealed")
+                    self.needsResync = true
+                case .partial:
+                    controllerLog.notice("switch hiding partially unconfirmed; next switch reconciles")
+                    self.needsResync = true
+                }
+                // Only after the focus request. A stale switch's reveal is checked by the switch
+                // that replaced it.
+                if batch.number == self.order.lastNumber { self.bringFloatingHome() }
             }
-            // A newer switch focuses for itself (tla/Kosmos.tla, Resume), and for an older one
-            // whose focus it took over when it asks for none.
-            if context.focuses { self.focusOwed = (self.focusOwed ?? false) || context.fromCommand }
-            guard batch.number == self.order.lastNumber, let fromCommand = self.focusOwed else { return }
-            self.focusOwed = nil
-            self.requestFocus(self.session.intent, fromCommand: fromCommand)
-            // Only after the focus request. A stale switch's reveal is checked by the switch
-            // that replaced it.
-            self.bringFloatingHome()
-        }
+        )
     }
 
     /// The read waits on WindowServer, so it runs only with a floating window shown, and
@@ -453,14 +494,12 @@ final class Controller {
     /// The targets written, with those already in place left out. A window out for a peek,
     /// which a write would show at its target, takes it at the peek's end (docs/hiding.md).
     @discardableResult
-    func writeFrames(_ targets: [WindowID: CGRect], sliding: [WindowID: Slides.Motion] = [:],
-                     ownPeek: Bool = false) -> [WindowID: CGRect] {
+    func writeFrames(_ targets: [WindowID: CGRect], ownPeek: Bool = false) -> [WindowID: CGRect] {
         guard !sessionLocked else { return [:] }
         let targets = ownPeek ? targets : holdingPeeked(targets)
         let entries = ledger.writes(for: targets).reduce(into: [WindowID: BatchOrder.Write]()) { entries, write in
             entries[write.key] = (write.value, targets[write.key]!)
         }
-        slides?.writing(entries.mapValues(\.target), sliding: sliding)
         sendWrites(order.write(entries))
         return entries.mapValues(\.target)
     }
@@ -485,45 +524,7 @@ final class Controller {
         }
     }
 
-    /// A drag's own writes, the 100 ms retry and floating windows brought home do not come
-    /// through here, and jump. `popping` pops only while still ordered out. A window a batch not
-    /// yet done conceals would show above the desktop in its slide's Space (docs/geometry.md).
-    /// A window `show` reveals slides from where its row has it: in its slide's Space and the
-    /// holding Space it stays concealed, and the batch's removal shows it where its slide has
-    /// it (kosmos-probe reveal-slide, docs/hiding.md). So does one on screen that the reveal
-    /// takes in (`taken`), and any other window of `show`, as a resync's, jumps. Before the
-    /// batches are added, so `hide` is left out here.
-    private func motions(for plan: Session.Plan, show: [WindowID], hide: [WindowID], taken: Set<WindowID>,
-                         popping: WindowID?) -> [WindowID: Slides.Motion] {
-        guard animations, slides != nil else { return [:] }
-        let revealed = Set(show), hidden = Set(hide), held = modifierDrag?.grab.window, fullscreen = fullscreenDisplays
-        func mayMove(_ id: WindowID) -> Bool {
-            revealed.contains(id) ? hiding.isConcealed(id) || taken.contains(id) : !hiding.isConcealed(id)
-        }
-        var motions: [WindowID: Slides.Motion] = [:]
-        for id in plan.frames.keys where session.isVisible(id) && !hidden.contains(id) && mayMove(id)
-            && !order.conceals(id) && id != held && !session.lifted.contains(id) && mouseMoved[id] == nil {
-            guard let name = session.workspace(of: id), let pid = owner[id], inventory.worker(pid)?.answers == true else { continue }
-            let display = session.monitor(of: name).id
-            guard !fullscreen.contains(display) else { continue }
-            // Where WindowServer has the window, read before the ledger takes the write as sent,
-            // and unknown while a write of Kosmos's still moves it.
-            var from = ledger.isWriting(id) ? nil : inventory.windows[id]?.frame
-            var pop = false
-            // Read now, as the inventory's row can lag an order-in. Ceiling: an order-in after the
-            // read shows until the pop's Space turns transparent; docs/geometry.md has the upgrade.
-            if id == popping, let row = SkyLight.rows([id])?.first { (from, pop) = (row.frame, !row.orderedIn) }
-            if let from, let shownOn = session.display(under: from), fullscreen.contains(shownOn) { continue }
-            motions[id] = Slides.Motion(from: from, display: display, pop: pop, ringed: borderWindows.showsRing(of: id))
-        }
-        return motions
-    }
-
-    /// A Space of the pool shows whatever Space its display shows, so a slide to or from there
-    /// would draw over the fullscreen app, as would a border ordered in before its Space move.
-    /// Ceiling: such a display other than the key window's slides nothing while it shows its
-    /// desktop Space; reading each display's current Space would tell them apart
-    /// (docs/geometry.md, docs/borders.md).
+    /// A border ordered in before its Space move would draw over a fullscreen app.
     var fullscreenDisplays: Set<DisplayID> {
         func display(of id: WindowID) -> DisplayID? { inventory.windows[id].flatMap { session.display(under: $0.frame) } }
         let displays = Set(session.parked(because: .fullscreen).compactMap(display))
@@ -532,15 +533,18 @@ final class Controller {
         return displays.subtracting([desktop])
     }
 
-    /// `retry`: it follows a miss, which the kill switch then counts once.
-    func requestFocus(_ target: KeyWindow, fromCommand: Bool = false, retry: Bool = false) {
-        guard managing, !sessionLocked else { return }
+    /// `retry`: it follows a miss, which the kill switch then counts once. `done`, when given,
+    /// runs after the focus call finishes (or is skipped) so Phase 3 hiding runs strictly after
+    /// focus leaves outgoing apps.
+    func requestFocus(_ target: KeyWindow, fromCommand: Bool = false, retry: Bool = false,
+                      done: (@MainActor () -> Void)? = nil) {
+        guard managing, !sessionLocked else { done?(); return }
         // Focusing a desktop window takes the user out of a fullscreen Space, which only a
         // command may do.
-        guard fromCommand || !inFullscreenSpace else { return }
+        guard fromCommand || !inFullscreenSpace else { done?(); return }
         // A window that just left the screen, before Kosmos heard: fronting it would
         // unminimize it or unhide its app. Its departure focuses.
-        if case .window(let id) = target, inventory.leftScreen(id) { return }
+        if case .window(let id) = target, inventory.leftScreen(id) { done?(); return }
         let pid: pid_t?
         let privately: Bool
         var emptyWorkspace: EmptyWorkspaceWindow.Target?
@@ -556,8 +560,8 @@ final class Controller {
             privately = focusQueue.killSwitch.offReason != .crashed
             emptyWorkspace = self.emptyWorkspace(on: session.monitor(of: session.focusedWorkspace))?.target
         }
-        guard let pid else { return }
-        let concealed = if case .window(let id) = target { hiding.isConcealed(id) } else { false }
+        guard let pid else { done?(); return }
+        let concealed = if case .window(let id) = target { isConcealed(id) } else { false }
         let underFloating = if case .window(let id) = target { session.floatingOverlaps(id, frame: knownFrame) } else { false }
         focusQueue.request(target, pid: pid, worker: inventory.worker(pid), privately: privately, concealed: concealed,
                            underFloating: underFloating, emptyWorkspace: emptyWorkspace,
@@ -567,7 +571,8 @@ final class Controller {
                            forgetRecord: { [weak self] stamp in
                                self?.reports.requestDropped(target, at: stamp)
                                self?.misses.requestDropped(at: stamp)
-                           })
+                           },
+                           done: done)
     }
 
     /// A window whose display moved is made again at its corner, never moved (docs/focus.md).
@@ -649,21 +654,17 @@ final class Controller {
     /// A locked session keeps its borders until the resync after the unlock (docs/borders.md).
     func updateBorders() {
         guard !sessionLocked else { return }
-        let held = slides?.held ?? []
-        guard managing, let borders else { return borderWindows.show([:], held: held) }
-        // One read of each slide, so a border's frame and alpha come from the same display frame.
-        var sliding: [WindowID: (frame: CGRect, alpha: Double, path: CGRect)] = [:]
+        guard managing, let borders else { return borderWindows.show([:]) }
         let shown = session.borders(borders, accent: borderWindows.accent, red: borderWindows.red,
                                     flashing: Set(flashes.keys)) { id in
-            guard !hiding.isConcealed(id), !order.conceals(id), let row = inventory.windows[id], row.orderedIn else { return nil }
-            sliding[id] = slides?.shown(id)
-            return (sliding[id]?.frame ?? row.frame, row.cornerRadius, sliding[id]?.path)
+            guard !isConcealed(id), !order.conceals(id),
+                  let row = inventory.windows[id], row.orderedIn else { return nil }
+            return (row.frame, row.cornerRadius, nil)
         }
         borderWindows.show(shown.reduce(into: [:]) { result, entry in
-            let slide = sliding[entry.key]
             result[entry.key] = ShownBorder(border: entry.value, level: inventory.windows[entry.key]?.level ?? 0,
-                                            alpha: slide?.alpha ?? 1, sliding: slide != nil)
-        }, held: held, fullscreen: fullscreenDisplays)
+                                            alpha: 1, sliding: false)
+        }, fullscreen: fullscreenDisplays)
     }
 
     /// Only plans come here, so the 100 ms retry never flashes, and a drag's plans record their

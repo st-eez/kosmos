@@ -1,508 +1,517 @@
-import CKosmos
-import Foundation
+import AppKit
 import KosmosCore
 import KosmosRecovery
 import KosmosSkyLight
-import Synchronization
 import os
 
 private let hidingLog = Logger(subsystem: "io.github.st-eez.kosmos", category: "hiding")
 
-/// Conceals windows of hidden workspaces in one holding Space (docs/hiding.md). The record,
-/// the Space and every recovery stay on the bridge queue, so a recovery never races a batch.
+/// Conceals hidden workspaces using public macOS APIs: whole-app `NSRunningApplication.hide()` /
+/// `.unhide()` when an app has no visible windows, and `kAXMinimizedAttribute` for split apps
+/// with windows on both shown and hidden workspaces (docs/hiding.md).
+///
+/// All state lives on the main actor so notification ownership checks never race with AppKit or
+/// Accessibility reports, while per-app AX minimize/unminimize calls run concurrently on each
+/// app's `AppWorker`.
 @MainActor
 final class Hiding {
+    struct Environment {
+        let demands: @MainActor () -> (demands: [pid_t: ConcealLedger.AppDemand],
+                                       holdingApps: Set<pid_t>, holdingWindows: [WindowID: pid_t])
+        let worker: @MainActor (pid_t) -> AppWorker?
+        let windowsOfApp: @MainActor (pid_t) -> [WindowID]
+        let onRevealed: @MainActor ([WindowID]) -> Void
+    }
+
     struct Timing: Sendable {
-        var queued = Duration.zero, sent = Duration.zero, confirmed = Duration.zero
-        var recovered = Duration.zero, returned = Duration.zero
-        /// Whether confirming took the barrier; nil when the batch read nothing.
-        var barrier: Bool?
-        var stripped = 0
+        var revealed = Duration.zero
+        var focused = Duration.zero
+        var concealed = Duration.zero
+        var unhiddenApps = 0
+        var hiddenApps = 0
+        var unminimizedWindows = 0
+        var minimizedWindows = 0
     }
 
     enum Outcome: Sendable {
-        /// With a bridged operation missing, nothing was concealed, and the status menu names
-        /// it from launch.
         case confirmed
-        /// No guardian was ready, so nothing was concealed.
+        /// Guardian was not ready, so only reveals ran and nothing new was concealed.
         case revealedOnly
-        /// Recovery ran, and the windows it could not restore stay concealed and recorded.
-        case failed
+        /// One or more hide/minimize or reveal calls did not confirm; ledger reflects actual state.
+        case partial
     }
 
-    private let guardian: Guardian
-    private let missingOperation = SkyLight.missingBridgedOperation
-    private let bridge = DispatchQueue(label: "kosmos.bridge", qos: .userInteractive)
-    private let store: HidingStore
-    /// A copy of the bridge queue's ledger as of its last job.
-    private var concealed: Set<WindowID> = []
-    /// The concealed windows under the desktop, as of the same job.
-    private var underDesktop: Set<WindowID> = []
-    private var batchesConcealing: [WindowID: Int] = [:]
+    private struct Job {
+        let beforeConceal: @MainActor (@escaping @MainActor () -> Void) -> Void
+        let done: @MainActor (Outcome, Timing) -> Void
+    }
 
-    /// A description while concealed windows could not all be restored, nil once they are.
+    private static let notificationGrace: Duration = .milliseconds(500)
+
+    private let record: RecordFile
+    private let guardian: Guardian
+    private var windowServer: ProcessIdentity? = ProcessIdentity.windowServer()
+    private var ledger = ConcealLedger()
+    private var history = ConcealHistory()
+    var environment: Environment?
+
+    private var inFlightHide: Set<pid_t> = []
+    private var inFlightUnhide: Set<pid_t> = []
+    private var inFlightMinimize: [WindowID: pid_t] = [:]
+    private var inFlightUnminimize: Set<WindowID> = []
+    private var recentUnhides: [pid_t: ContinuousClock.Instant] = [:]
+    private var recentUnminimizes: [WindowID: ContinuousClock.Instant] = [:]
+    private var recentTransitions: [WindowID: ContinuousClock.Instant] = [:]
+
+    private var queue: [Job] = []
+    private var running = false
+
+    /// A description while concealed apps or windows could not all be restored, nil once clear.
     var onProblem: (@MainActor (String?) -> Void)?
 
     init(record: RecordFile, guardian: Guardian) {
+        self.record = record
         self.guardian = guardian
-        store = HidingStore(record: record)
         guardian.onUnavailable = { [weak self] in self?.restoreAll() }
     }
 
-    func isConcealed(_ window: WindowID) -> Bool { concealed.contains(window) }
+    var canConceal: Bool { guardian.isReady }
 
-    /// Concealed under the desktop, where macOS still draws it and captures it, so a peek
-    /// would add nothing (docs/hiding.md).
-    func isUnderDesktop(_ window: WindowID) -> Bool { underDesktop.contains(window) }
+    func isAppConcealed(_ pid: pid_t) -> Bool { ledger.isAppHidden(pid) }
 
-    func isConcealedOrConcealing(_ window: WindowID) -> Bool { concealed.contains(window) || batchesConcealing[window] != nil }
+    func isWindowMinimized(_ id: WindowID) -> Bool { ledger.isWindowMinimized(id) }
 
-    /// Windows are concealed, and slide through the pool's Spaces, only while this macOS has
-    /// every bridged operation and the guardian would recover them.
-    var canConceal: Bool { missingOperation == nil && guardian.isReady }
+    func isConcealed(_ window: WindowID, pid: pid_t?) -> Bool {
+        ledger.isConcealed(window, pid: pid)
+    }
 
-    func createAnimationSpaces(_ count: Int, level: Int32, done: @escaping @MainActor ([SpaceID]) -> Void) {
-        let store = self.store
-        bridge.async {
-            let spaces = store.createAnimationSpaces(count, level: level)
-            onMain { done(spaces) }
+    func isConcealedOrConcealing(_ window: WindowID, pid: pid_t?) -> Bool {
+        ledger.isConcealed(window, pid: pid)
+            || inFlightMinimize[window] != nil
+            || pid.map(inFlightHide.contains) == true
+    }
+
+    func wasConcealed(_ window: WindowID, at stamp: ContinuousClock.Instant, pid: pid_t?) -> Bool {
+        history.wasConcealed(window, at: stamp, now: ledger.isConcealed(window, pid: pid))
+    }
+
+    // MARK: Notification & Order-Change Ownership
+
+    /// True while Kosmos is hiding or holds `pid` hidden, suppressing user Cmd-H parking.
+    func ownsHideEvent(_ pid: pid_t) -> Bool {
+        inFlightHide.contains(pid) || ledger.isAppHidden(pid)
+    }
+
+    /// True if an unhide notification for `pid` belongs to Kosmos's own `unhide()`.
+    func consumeUnhideEvent(_ pid: pid_t, at now: ContinuousClock.Instant = .now) -> Bool {
+        if inFlightUnhide.contains(pid) { return true }
+        if let stamp = recentUnhides[pid], now - stamp <= Self.notificationGrace {
+            recentUnhides[pid] = nil
+            return true
         }
+        recentUnhides[pid] = nil
+        return false
     }
 
-    func wasConcealed(_ window: WindowID, at stamp: ContinuousClock.Instant) -> Bool {
-        store.history.withLock { $0.wasConcealed(window, at: stamp, now: concealed.contains(window)) }
+    func clearRecentUnhide(_ pid: pid_t) { recentUnhides[pid] = nil }
+
+    /// True while Kosmos is minimizing or holds `id` minimized, suppressing user Cmd-M parking.
+    func ownsMinimizeEvent(_ id: WindowID) -> Bool {
+        inFlightMinimize[id] != nil || ledger.isWindowMinimized(id)
     }
 
-    /// Forgets a closed window once its concealing Space no longer lists it, so the record
-    /// does not fill with closed windows; one still listed stays recorded (docs/hiding.md).
+    /// True if a deminiaturize notification for `id` belongs to Kosmos's own unminimize.
+    func consumeUnminimizeEvent(_ id: WindowID, at now: ContinuousClock.Instant = .now) -> Bool {
+        if inFlightUnminimize.contains(id) { return true }
+        if let stamp = recentUnminimizes[id], now - stamp <= Self.notificationGrace {
+            recentUnminimizes[id] = nil
+            return true
+        }
+        recentUnminimizes[id] = nil
+        return false
+    }
+
+    func clearRecentUnminimize(_ id: WindowID) { recentUnminimizes[id] = nil }
+
+    /// True when an order-in/out event for `id` (`pid`) was caused by Kosmos concealing or
+    /// revealing it, so native tab-switch pairing ignores it.
+    func ownsOrderChange(_ id: WindowID, pid: pid_t, at stamp: ContinuousClock.Instant) -> Bool {
+        if isConcealedOrConcealing(id, pid: pid) || inFlightUnhide.contains(pid) || inFlightUnminimize.contains(id) {
+            return true
+        }
+        if let t = recentTransitions[id], abs(stamp.duration(to: t)) <= Self.notificationGrace { return true }
+        if let t = recentUnhides[pid], abs(stamp.duration(to: t)) <= Self.notificationGrace { return true }
+        if let t = recentUnminimizes[id], abs(stamp.duration(to: t)) <= Self.notificationGrace { return true }
+        return false
+    }
+
+    func markUserUnhid(_ pid: pid_t) {
+        guard ledger.removeHiddenApp(pid) else { return }
+        _ = publishCurrentRecord()
+    }
+
+    func markUserUnminimized(_ id: WindowID) {
+        guard ledger.removeMinimized(id) else { return }
+        _ = publishCurrentRecord()
+    }
+
     func forgetClosed(_ window: WindowID) {
-        store.history.withLock { $0.forget(window) }
-        let store = self.store
-        bridge.async {
-            store.forgetClosed(window)
-            let (concealed, under) = (store.concealed, store.underDesktop)
-            onMain { (self.concealed, self.underDesktop) = (concealed, under) }
+        history.forget(window)
+        recentUnminimizes[window] = nil
+        recentTransitions[window] = nil
+        guard ledger.removeMinimized(window) else { return }
+        _ = publishCurrentRecord()
+    }
+
+    func forgetExited(_ pid: pid_t) {
+        recentUnhides[pid] = nil
+        let hadState = ledger.isAppHidden(pid) || ledger.minimizedOwners.values.contains(pid)
+        ledger.forget(app: pid)
+        if hadState { _ = publishCurrentRecord() }
+    }
+
+    // MARK: Serialized Reveal -> Focus -> Conceal
+
+    func apply(
+        beforeConceal: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { $0() },
+        done: @escaping @MainActor (Outcome, Timing) -> Void
+    ) {
+        queue.append(Job(beforeConceal: beforeConceal, done: done))
+        if !running { drainQueue() }
+    }
+
+    private func drainQueue() {
+        guard !running, !queue.isEmpty else { return }
+        running = true
+        let job = queue.removeFirst()
+        Task { [weak self] in
+            guard let self else { return }
+            let (outcome, timing) = await self.execute(job)
+            job.done(outcome, timing)
+            self.running = false
+            self.drainQueue()
         }
     }
 
-    /// Reveals `show`, then conceals `hide`, then confirms both (docs/hiding.md). Windows in
-    /// `stripping` lose their ordinary Space only if this batch conceals them. Those of `hide`
-    /// in `below`, the agent workspace's, go under the desktop.
-    func apply(show: [WindowID], on displays: [WindowID: CGDirectDisplayID], hide: [WindowID], stripping: Set<WindowID>,
-               below: Set<WindowID> = [], done: @escaping @MainActor (Outcome, Timing) -> Void) {
-        let revealedOnly = missingOperation == nil && !guardian.isReady
-        let hide = canConceal ? hide : []
-        for window in hide { batchesConcealing[window, default: 0] += 1 }
-        let store = self.store
-        let submitted = ContinuousClock.now
-        bridge.async {
-            let started = ContinuousClock.now
-            let (confirmed, sent, barrier, stripped) = store.apply(show: show, on: displays, hide: hide, stripping: stripping,
-                                                                   below: below)
-            let applied = ContinuousClock.now
-            let outcome = confirmed ? nil : store.recover(keepingAnimationSpaces: true)
-            let (concealed, under) = (store.concealed, store.underDesktop)
-            let finished = ContinuousClock.now
-            var timing = Timing(queued: started - submitted, sent: (sent ?? applied) - started,
-                                confirmed: applied - (sent ?? applied), recovered: finished - applied, barrier: barrier,
-                                stripped: stripped)
-            onMain {
-                timing.returned = .now - finished
-                (self.concealed, self.underDesktop) = (concealed, under)
-                for window in hide {
-                    self.batchesConcealing[window]! -= 1
-                    if self.batchesConcealing[window] == 0 { self.batchesConcealing[window] = nil }
-                }
-                if let outcome { self.report(outcome) }
-                done(!confirmed ? .failed : revealedOnly ? .revealedOnly : .confirmed, timing)
+    private func currentPlan() -> ConcealLedger.Plan? {
+        guard let env = environment else { return nil }
+        let state = env.demands()
+        return ledger.plan(demands: state.demands, canConceal: canConceal,
+                           holdingApps: state.holdingApps, holdingWindows: state.holdingWindows)
+    }
+
+    private func execute(_ job: Job) async -> (Outcome, Timing) {
+        var timing = Timing()
+        let revealOnly = !canConceal
+        var hadPartialFailure = false
+
+        // Phase 1: Reveal (minimizeBeforeUnhide -> unhideApps -> unminimizeWindows).
+        let tReveal = ContinuousClock.now
+        if let revealPlan = currentPlan()?.reveal, !revealPlan.isEmpty {
+            let (revealedIDs, ok) = await runReveal(revealPlan, timing: &timing)
+            if !ok { hadPartialFailure = true }
+            if !revealedIDs.isEmpty { environment?.onRevealed(revealedIDs) }
+            _ = publishCurrentRecord()
+        }
+        timing.revealed = ContinuousClock.now - tReveal
+
+        // Phase 2: Focus (switches frontmost app away from outgoing apps before hiding them).
+        let tFocus = ContinuousClock.now
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            job.beforeConceal { continuation.resume() }
+        }
+        timing.focused = ContinuousClock.now - tFocus
+
+        // Phase 3: Conceal (recomputed from live demands so newer switches never get clobbered).
+        let tConceal = ContinuousClock.now
+        if let concealPlan = currentPlan()?.conceal, !concealPlan.isEmpty {
+            let ok = await runConceal(concealPlan, timing: &timing)
+            if !ok { hadPartialFailure = true }
+            _ = publishCurrentRecord()
+        }
+        timing.concealed = ContinuousClock.now - tConceal
+
+        pruneRecent()
+        let outcome: Outcome = hadPartialFailure ? .partial : (revealOnly ? .revealedOnly : .confirmed)
+        return (outcome, timing)
+    }
+
+    private func runReveal(_ reveal: ConcealLedger.RevealStep, timing: inout Timing) async -> (revealed: [WindowID], allConfirmed: Bool) {
+        var allConfirmed = true
+        var revealedWindows: [WindowID] = []
+
+        // 1a. Minimize hidden siblings BEFORE unhiding an app transitioning hidden -> split (zero flash).
+        if !reveal.minimizeBeforeUnhide.isEmpty {
+            var upcomingMin: [WindowID: pid_t] = [:]
+            for (pid, ids) in reveal.minimizeBeforeUnhide {
+                for id in ids { upcomingMin[id] = pid }
+            }
+            let allIDs = Array(upcomingMin.keys)
+            inFlightMinimize.merge(upcomingMin) { _, new in new }
+            if publishCurrentRecord() {
+                stampTransition(allIDs)
+                history.changed(allIDs, concealed: true, at: .now)
+                let confirmed = await setMinimizedConcurrently(reveal.minimizeBeforeUnhide, minimized: true)
+                for id in allIDs { inFlightMinimize[id] = nil }
+                if confirmed.count < allIDs.count { allConfirmed = false }
+                ledger.commitReveal(minimizedBeforeUnhide: confirmed)
+                timing.minimizedWindows += confirmed.count
+            } else {
+                for id in allIDs { inFlightMinimize[id] = nil }
+                hidingLog.error("recovery record full; skipping pre-unhide minimize")
+                allConfirmed = false
             }
         }
+
+        // 1b. Unhide apps.
+        if !reveal.unhideApps.isEmpty {
+            let unhidePIDs = reveal.unhideApps
+            inFlightUnhide.formUnion(unhidePIDs)
+            var unhiddenWinIDs: [WindowID] = []
+            for pid in unhidePIDs {
+                let wins = (environment?.windowsOfApp(pid) ?? []).filter { !ledger.isWindowMinimized($0) }
+                unhiddenWinIDs += wins
+                _ = NSRunningApplication(processIdentifier: pid)?.unhide()
+            }
+            stampTransition(unhiddenWinIDs)
+            history.changed(unhiddenWinIDs, concealed: false, at: .now)
+            let confirmedApps = await waitForHiddenState(unhidePIDs, hidden: false)
+            let now = ContinuousClock.now
+            for pid in unhidePIDs {
+                inFlightUnhide.remove(pid)
+                if confirmedApps.contains(pid) { recentUnhides[pid] = now }
+            }
+            if confirmedApps.count < unhidePIDs.count { allConfirmed = false }
+            ledger.commitReveal(unhiddenApps: confirmedApps)
+            timing.unhiddenApps += confirmedApps.count
+            revealedWindows += unhiddenWinIDs
+        }
+
+        // 1c. Unminimize split windows.
+        if !reveal.unminimizeWindows.isEmpty {
+            let allIDs = Array(reveal.unminimizeWindows.values.joined())
+            inFlightUnminimize.formUnion(allIDs)
+            stampTransition(allIDs)
+            history.changed(allIDs, concealed: false, at: .now)
+            let confirmed = await setMinimizedConcurrently(reveal.unminimizeWindows, minimized: false)
+            let now = ContinuousClock.now
+            for id in allIDs {
+                inFlightUnminimize.remove(id)
+                if confirmed[id] != nil { recentUnminimizes[id] = now }
+            }
+            if confirmed.count < allIDs.count { allConfirmed = false }
+            ledger.commitReveal(unminimizedWindows: Set(confirmed.keys))
+            timing.unminimizedWindows += confirmed.count
+            revealedWindows += confirmed.keys
+        }
+
+        return (revealedWindows, allConfirmed)
     }
 
-    /// Takes a concealed window out of its holding Space for a peek, adding it first to an
-    /// ordinary Space of `display` when it has none. It stays concealed in the ledger, and the
-    /// batch that conceals or reveals it next puts it back or lets it go (docs/hiding.md).
-    /// `done` gets whether it left.
-    func peek(_ window: WindowID, on display: CGDirectDisplayID?, done: @escaping @MainActor (Bool) -> Void) {
-        let store = self.store
-        bridge.async {
-            let out = store.peek(window, on: display)
-            onMain { done(out) }
+    private func runConceal(_ conceal: ConcealLedger.ConcealStep, timing: inout Timing) async -> Bool {
+        let hidePIDs = conceal.hideApps
+        var minOwners: [WindowID: pid_t] = [:]
+        for (pid, ids) in conceal.minimizeWindows {
+            for id in ids { minOwners[id] = pid }
+        }
+        let minIDs = Array(minOwners.keys)
+
+        // Mark in-flight and publish the record BEFORE sending any OS hide or minimize so a crash
+        // or handover mid-switch never drops an in-flight conceal from the record.
+        inFlightHide.formUnion(hidePIDs)
+        inFlightMinimize.merge(minOwners) { _, new in new }
+        guard publishCurrentRecord() else {
+            inFlightHide.subtract(hidePIDs)
+            for id in minIDs { inFlightMinimize[id] = nil }
+            hidingLog.error("recovery record could not be published; not concealing")
+            return false
+        }
+
+        var allConcealingWindows = minIDs
+        for pid in hidePIDs { allConcealingWindows += environment?.windowsOfApp(pid) ?? [] }
+        stampTransition(allConcealingWindows)
+        history.changed(allConcealingWindows, concealed: true, at: .now)
+
+        for pid in hidePIDs { _ = NSRunningApplication(processIdentifier: pid)?.hide() }
+
+        async let confirmedApps = hidePIDs.isEmpty ? Set<pid_t>() : waitForHiddenState(hidePIDs, hidden: true)
+        async let confirmedMin = conceal.minimizeWindows.isEmpty
+            ? [WindowID: pid_t]()
+            : setMinimizedConcurrently(conceal.minimizeWindows, minimized: true)
+
+        let (appsDone, minDone) = await (confirmedApps, confirmedMin)
+        inFlightHide.subtract(hidePIDs)
+        for id in minIDs { inFlightMinimize[id] = nil }
+
+        ledger.commitConceal(hiddenApps: appsDone, minimizedWindows: minDone)
+        timing.hiddenApps += appsDone.count
+        timing.minimizedWindows += minDone.count
+
+        let failedApps = Set(hidePIDs).subtracting(appsDone)
+        let failedMin = Set(minIDs).subtracting(minDone.keys)
+        if !failedApps.isEmpty {
+            hidingLog.notice("hide not confirmed for pids \(failedApps.sorted(), privacy: .public)")
+        }
+        if !failedMin.isEmpty {
+            hidingLog.notice("minimize not confirmed for windows \(failedMin.sorted(), privacy: .public)")
+        }
+        return failedApps.isEmpty && failedMin.isEmpty
+    }
+
+    private func setMinimizedConcurrently(_ byPID: [pid_t: [WindowID]], minimized: Bool) async -> [WindowID: pid_t] {
+        guard let workerLookup = environment?.worker else { return [:] }
+        var resolved: [(pid: pid_t, worker: AppWorker, ids: [WindowID])] = []
+        for (pid, ids) in byPID {
+            guard !ids.isEmpty, let appWorker = workerLookup(pid) else { continue }
+            resolved.append((pid, appWorker, ids))
+        }
+        guard !resolved.isEmpty else { return [:] }
+        return await withTaskGroup(of: (pid_t, Set<WindowID>).self, returning: [WindowID: pid_t].self) { group in
+            for item in resolved {
+                group.addTask {
+                    let ok = await item.worker.setMinimized(item.ids, minimized: minimized)
+                    return (item.pid, ok)
+                }
+            }
+            var confirmed: [WindowID: pid_t] = [:]
+            for await (pid, ids) in group {
+                for id in ids { confirmed[id] = pid }
+            }
+            return confirmed
         }
     }
 
-    /// Forgets windows that left the holding Space on their own, as a deselected native tab
-    /// does; kept, a batch would fail to find them there (docs/tree.md).
-    func forget(_ windows: [WindowID]) {
-        let store = self.store
-        bridge.async {
-            store.forget(windows)
-            let (concealed, under) = (store.concealed, store.underDesktop)
-            onMain { (self.concealed, self.underDesktop) = (concealed, under) }
+    private func waitForHiddenState(_ pids: [pid_t], hidden: Bool) async -> Set<pid_t> {
+        var pending = Set(pids)
+        var confirmed: Set<pid_t> = []
+        let start = ContinuousClock.now
+        let deadline = start + .milliseconds(500)
+        var retried = false
+        while !pending.isEmpty {
+            for pid in Array(pending) {
+                guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+                    pending.remove(pid)
+                    if !hidden { confirmed.insert(pid) }
+                    continue
+                }
+                if app.isHidden == hidden {
+                    pending.remove(pid)
+                    confirmed.insert(pid)
+                }
+            }
+            if pending.isEmpty || ContinuousClock.now >= deadline { break }
+            if !hidden, !retried, ContinuousClock.now - start >= .milliseconds(200) {
+                retried = true
+                for pid in pending { _ = NSRunningApplication(processIdentifier: pid)?.unhide() }
+            }
+            try? await Task.sleep(for: .milliseconds(5))
         }
+        return confirmed
     }
+
+    // MARK: Recovery, Handover, Adoption
 
     func restoreAll() {
-        let store = self.store
-        bridge.async {
-            let outcome = store.recover(keepingAnimationSpaces: true)
-            let (concealed, under) = (store.concealed, store.underDesktop)
-            onMain {
-                (self.concealed, self.underDesktop) = (concealed, under)
-                self.report(outcome)
+        let outcome = recoverNow()
+        report(outcome)
+    }
+
+    @discardableResult
+    func recoverNow() -> Recovery.Outcome {
+        queue.removeAll()
+        let outcome = Recovery.run(file: record)
+        hidingLog.notice("recovery: \(String(describing: outcome), privacy: .public)")
+        history.forgetAll()
+        inFlightHide.removeAll()
+        inFlightUnhide.removeAll()
+        inFlightMinimize.removeAll()
+        inFlightUnminimize.removeAll()
+        reloadLedgerFromRecord()
+        return outcome
+    }
+
+    /// Adopts live hidden apps and minimized split windows left by the previous Kosmos across
+    /// `kosmos handover` before inventory admission begins. Reloads the ledger from the record
+    /// afterwards so any item recovery could not restore stays tracked.
+    func adopt() -> (Recovery.Outcome, Adoption) {
+        let outcome = Recovery.run(file: record) { liveApps, liveWindows in
+            var keepApps: Set<ProcessIdentity> = []
+            for identity in liveApps where NSRunningApplication(processIdentifier: identity.pid)?.isHidden == true {
+                keepApps.insert(identity)
             }
+            var keepWindows: Set<RecoveryRecord.MinimizedWindow> = []
+            let rows = SkyLight.rows(liveWindows.map(\.id))
+            let rowByID = Dictionary((rows ?? []).map { ($0.id, $0) }) { first, _ in first }
+            for window in liveWindows {
+                if let row = rowByID[window.id], !row.orderedIn {
+                    keepWindows.insert(window)
+                }
+            }
+            return Recovery.Spared(apps: keepApps, windows: keepWindows)
         }
+        reloadLedgerFromRecord()
+        report(outcome)
+        return (outcome, Adoption(hiddenApps: ledger.hiddenApps, minimizedOwners: ledger.minimizedOwners))
+    }
+
+    /// Stops new queued work and leaves the current record (including any in-flight conceals)
+    /// intact for the Kosmos that starts next.
+    func handOver() {
+        queue.removeAll()
+    }
+
+    // MARK: Record Publishing & Helpers
+
+    private func reloadLedgerFromRecord() {
+        guard let onFile = record.read() else {
+            ledger = ConcealLedger()
+            return
+        }
+        let apps = Set(onFile.hiddenApps.map(\.pid))
+        let mins = Dictionary(uniqueKeysWithValues: onFile.minimizedWindows.map { ($0.id, $0.owner.pid) })
+        ledger = ConcealLedger(hiddenApps: apps, minimizedOwners: mins)
+    }
+
+    /// Single owner for computing and publishing the recovery record: always includes both
+    /// confirmed ledger entries and any hides or minimizes currently in flight.
+    private func publishCurrentRecord() -> Bool {
+        if windowServer == nil { windowServer = ProcessIdentity.windowServer() }
+        guard let ws = windowServer else { return false }
+        let hiddenApps = ledger.hiddenApps.union(inFlightHide)
+        let minimizedOwners = ledger.minimizedOwners.merging(inFlightMinimize) { _, inFlight in inFlight }
+        let apps = hiddenApps.sorted().compactMap { ProcessIdentity.of($0) }
+        let wins = minimizedOwners.sorted(by: { $0.key < $1.key }).compactMap { id, pid in
+            ProcessIdentity.of(pid).map { RecoveryRecord.MinimizedWindow(id: id, owner: $0) }
+        }
+        let next = RecoveryRecord(windowServer: ws, hiddenApps: apps, minimizedWindows: wins)
+        if next.isEmpty {
+            record.clear()
+            return true
+        }
+        return record.publish(next)
     }
 
     private func report(_ outcome: Recovery.Outcome) {
         if case .incomplete(let remaining) = outcome {
-            onProblem?("\(remaining) hidden windows could not be restored; quitting Kosmos tries again")
+            onProblem?("\(remaining) hidden apps or windows could not be restored; quitting Kosmos tries again")
         } else {
             onProblem?(nil)
         }
     }
 
-    func recoverNow() -> Recovery.Outcome {
-        let store = self.store
-        return bridge.sync { store.recover(keepingAnimationSpaces: false) }
+    private func stampTransition(_ ids: [WindowID]) {
+        let now = ContinuousClock.now
+        for id in ids { recentTransitions[id] = now }
     }
 
-    /// Takes over the record the Kosmos before this one left, in place of startup recovery,
-    /// before any window is admitted (docs/hiding.md).
-    func adopt() -> (Recovery.Outcome, Adoption) {
-        let store = self.store
-        let (outcome, adoption, concealed, under) = bridge.sync {
-            let (outcome, adoption) = store.adopt()
-            return (outcome, adoption, store.concealed, store.underDesktop)
-        }
-        (self.concealed, self.underDesktop) = (concealed, under)
-        report(outcome)
-        return (outcome, adoption)
-    }
-
-    /// Lets the queued batches land and leaves the record to the Kosmos that starts next.
-    func handOver() {
-        bridge.sync {}
+    private func pruneRecent() {
+        let now = ContinuousClock.now
+        recentUnhides = recentUnhides.filter { now - $0.value <= Self.notificationGrace }
+        recentUnminimizes = recentUnminimizes.filter { now - $0.value <= Self.notificationGrace }
+        recentTransitions = recentTransitions.filter { now - $0.value <= Self.notificationGrace }
     }
 }
 
-/// Used only on the bridge queue.
-private final class HidingStore: @unchecked Sendable {
-    private let record: RecordFile
-    private var state: RecoveryRecord?
-    private var space: SpaceID = 0
-    /// Under the desktop, for the agent workspace's windows; 0 until one is needed.
-    private var below: SpaceID = 0
-    private var ledger = ConcealLedger()
-    /// Windows the ledger holds that a peek took out of their concealing Space, and whether
-    /// each was stripped of its ordinary Space.
-    private var peeked: [WindowID: Bool] = [:]
-    private var loaded = false
-    /// Read on the main actor too.
-    let history = Mutex(ConcealHistory())
-
-    init(record: RecordFile) { self.record = record }
-
-    var concealed: Set<WindowID> { Set(ledger.entries.keys) }
-
-    var underDesktop: Set<WindowID> { below == 0 ? [] : Set(ledger.entries.filter { $0.value == below }.keys) }
-
-    /// False while a recorded Space cannot be read: nothing is concealed or revealed until
-    /// its state is known.
-    private func load() -> Bool {
-        if loaded { return true }
-        guard let windowServer = ProcessIdentity.windowServer() else { return false }
-        guard let onFile = record.read(), onFile.windowServer == windowServer else {
-            state = RecoveryRecord(windowServer: windowServer, manager: .current)
-            space = 0
-            below = 0
-            ledger = ConcealLedger()
-            loaded = true
-            return true
-        }
-        let read = SpaceMembers.read(onFile.spaces, of: onFile)
-        guard let rebuilt = ConcealLedger.rebuilt(members: read.members.mapValues { Optional($0) }) else { return false }
-        state = onFile
-        state!.manager = .current
-        state!.spaces.removeAll { read.gone.contains($0) }
-        space = onFile.reusableSpace(members: read.members) ?? 0
-        below = onFile.reusableSpace(members: read.members, below: true) ?? 0
-        ledger = rebuilt
-        loaded = true
-        return true
-    }
-
-    /// `sent` is nil when the batch stopped before sending, `barrier` nil when it read nothing.
-    func apply(show: [WindowID], on displays: [WindowID: CGDirectDisplayID], hide: [WindowID],
-               stripping: Set<WindowID>, below agents: Set<WindowID>)
-        -> (confirmed: Bool, sent: ContinuousClock.Instant?, barrier: Bool?, stripped: Int) {
-        guard case (var batch, let sent)? = send(show: show, on: displays, hide: hide, stripping: stripping, below: agents)
-        else { return (false, nil, nil, 0) }
-        let touched = batch.touched
-        guard let any = touched.first else { return (true, sent, nil, batch.strip.count) }
-        func members() -> [SpaceID: Set<WindowID>] { Self.members(of: touched) }
-        let confirmed = Self.readUntilDone(batch)
-        if !confirmed {
-            // A window that closed or was ordered out after its row read leaves the batch; a
-            // failed row query leaves every window in, so recovery runs (docs/hiding.md).
-            guard kosmos_barrier(any), let (kept, left) = batch.confirmed(members: members(), orderedIn: { failed in
-                SkyLight.rows(Array(failed)).map { Set($0.filter(\.orderedIn).map(\.id)) } ?? failed
-            }) else { return (false, sent, true, batch.strip.count) }
-            if !left.isEmpty {
-                // Their conceal never landed.
-                history.withLock { history in left.intersection(batch.fresh).forEach { history.forget($0) } }
-                hidingLog.notice("left out of the batch, closed or ordered out since their rows were read: \(left.sorted(), privacy: .public)")
-            }
-            batch = kept
-        }
-        ledger.commit(batch)
-        return (true, sent, !confirmed, batch.strip.count)
-    }
-
-    private static let directReadsBeforeBarrier: Duration = .milliseconds(10)
-
-    /// A Space whose read fails is left out, which proves nothing.
-    private static func members(of spaces: Set<SpaceID>) -> [SpaceID: Set<WindowID>] {
-        var members: [SpaceID: Set<WindowID>] = [:]
-        for space in spaces {
-            if let list = SkyLight.windows(in: space) { members[space] = Set(list) }
-        }
-        return members
-    }
-
-    /// Direct reads show the operations once WindowServer applied them; the barrier also waits
-    /// behind WindowManager.app, so it goes only once the direct reads run out of time
-    /// (docs/hiding.md).
-    private static func readUntilDone(_ batch: ConcealLedger.Batch) -> Bool {
-        let deadline = ContinuousClock.now + directReadsBeforeBarrier
-        var done = batch.isDone(members: members(of: batch.touched))
-        while !done && ContinuousClock.now < deadline {
-            usleep(100)
-            done = batch.isDone(members: members(of: batch.touched))
-        }
-        return done
-    }
-
-    /// As a reveal takes the window out, but the ledger keeps it (docs/hiding.md). False when
-    /// it did not leave; the peek's end puts it back either way.
-    func peek(_ window: WindowID, on display: CGDirectDisplayID?) -> Bool {
-        guard load(), let held = ledger.entries[window] else { return false }
-        var batch = ledger.batch(show: [window], hide: [], into: space, isOnAnySpace: Self.isOnAnySpace)
-        peeked[window] = !batch.adds.isEmpty
-        if !batch.adds.isEmpty {
-            let displays = Displays.current()
-            let original = state!.windows.first { $0.id == window }?.originalSpace
-            guard let destination = displays.ordinarySpace(on: display, original: original) else { return false }
-            Self.add([window], to: destination, exclusively: true)
-            guard kosmos_barrier(held) else { return false }
-            batch.removals = batch.removals(landed: displays.isInOrdinarySpace)
-        }
-        guard batch.removals[held]?.contains(window) == true else { return false }
-        var ids = [window]
-        kosmos_remove_windows(held, &ids, 1)
-        return Self.readUntilDone(batch) || (kosmos_barrier(held) && batch.isDone(members: Self.members(of: [held])))
-    }
-
-    private func send(show: [WindowID], on showDisplays: [WindowID: CGDirectDisplayID], hide: [WindowID],
-                      stripping: Set<WindowID>, below agents: Set<WindowID>) -> (ConcealLedger.Batch, ContinuousClock.Instant)? {
-        guard load() else { return nil }
-        let read = SkyLight.rows(hide)
-        let rows = Dictionary((read ?? []).map { ($0.id, $0) }) { first, _ in first }
-        let recorded = Set(state!.windows.map(\.id))
-        var owners: [WindowID: ProcessIdentity] = [:]
-        for (id, row) in rows where !recorded.contains(id) { owners[id] = ProcessIdentity.of(row.pid) }
-        let hide = ConcealLedger.concealing(hide, rows: read == nil ? nil : Set(rows.keys), recorded: recorded, owned: Set(owners.keys))
-        let fresh = Set(hide).filter { ledger.entries[$0] == nil }
-        let wantsBelow = below == 0 && hide.contains(where: agents.contains)
-        // A window leaving the Space under the desktop for a hidden workspace of the user's
-        // needs the holding Space.
-        let wantsHolding = space == 0 && hide.contains { !agents.contains($0) && ledger.entries[$0] != nil }
-        if !fresh.isEmpty || wantsBelow || wantsHolding, !prepare(Array(fresh), owners: owners, below: wantsBelow) { return nil }
-        let batch = ledger.batch(show: show, hide: hide, stripping: stripping, into: space, below: agents, under: below,
-                                 isOnAnySpace: Self.isOnAnySpace)
-        // Adds land before any removal: a window removed from its only Space lands on the
-        // active Space, maybe a fullscreen one. Only a batch that adds pays the barrier and
-        // the display read (docs/hiding.md).
-        var removals = batch.removals
-        if !batch.adds.isEmpty {
-            let displays = Displays.current()
-            let original = Dictionary(state!.windows.map { ($0.id, $0.originalSpace) }, uniquingKeysWith: { a, _ in a })
-            var destinations: [SpaceID: [WindowID]] = [:]
-            for window in batch.adds {
-                guard let destination = displays.ordinarySpace(on: showDisplays[window], original: original[window]) else { return nil }
-                destinations[destination, default: []].append(window)
-            }
-            for (destination, windows) in destinations { Self.add(windows, to: destination, exclusively: true) }
-            guard let held = batch.removals.keys.first, kosmos_barrier(held) else { return nil }
-            removals = batch.removals(landed: displays.isInOrdinarySpace)
-        }
-        // A window that changes concealing Space joins its new one before it leaves the old, so
-        // it is never on screen; the exclusive add under the desktop strips its ordinary Space.
-        for window in batch.moves {
-            Self.add([window], to: batch.mustBeIn[window]!, exclusively: batch.mustBeIn[window] == below)
-        }
-        let moved = Set(batch.moves)
-        history.withLock { $0.changed(removals.values.joined().filter { !moved.contains($0) }, concealed: false, at: .now) }
-        for (from, windows) in removals {
-            var ids = windows
-            kosmos_remove_windows(from, &ids, ids.count)
-        }
-        history.withLock { $0.changed(batch.fresh, concealed: true, at: .now) }
-        for (into, windows) in Dictionary(grouping: batch.fresh, by: { batch.mustBeIn[$0]! }) {
-            Self.add(windows.filter { !batch.strip.contains($0) }, to: into, exclusively: false)
-            Self.add(windows.filter(batch.strip.contains), to: into, exclusively: true)
-        }
-        // A peeked window this batch conceals goes back to its Space, stripped again if the peek
-        // gave it an ordinary one; one it reveals is out already.
-        for window in show where peeked[window] != nil { peeked[window] = nil }
-        for (window, held) in batch.mustBeIn {
-            guard let stripped = peeked.removeValue(forKey: window) else { continue }
-            Self.add([window], to: held, exclusively: stripped)
-        }
-        return (batch, .now)
-    }
-
-    /// An exclusive add takes the windows out of their other managed Spaces.
-    private static func add(_ windows: [WindowID], to space: SpaceID, exclusively: Bool) {
-        kosmos_add_windows(space, windows, windows.count, exclusively)
-    }
-
-    func forgetClosed(_ window: WindowID) {
-        guard load() else { return }
-        forget(ledger.departed([window], members: SkyLight.windows(in:),
-                               settled: { SkyLight.rows([$0]).map(\.isEmpty) ?? false || SkyLight.spaces(of: $0)?.isEmpty == false }))
-    }
-
-    func forget(_ windows: [WindowID]) {
-        guard load() else { return }
-        ledger.forget(windows)
-        for window in windows { peeked[window] = nil }
-        history.withLock { history in windows.forEach { history.forget($0) } }
-        guard var next = state, next.windows.contains(where: { windows.contains($0.id) }) else { return }
-        next.windows.removeAll { windows.contains($0.id) }
-        if record.publish(next) { state = next }
-    }
-
-    /// Records the holding Space, and with `wantsBelow` the Space under the desktop, before
-    /// any window enters it, and each window before its first hide.
-    private func prepare(_ windows: [WindowID], owners: [WindowID: ProcessIdentity], below wantsBelow: Bool) -> Bool {
-        var next = state!
-        var created: [SpaceID] = []
-        var holding: SpaceID = 0, under: SpaceID = 0
-        if space == 0 {
-            holding = kosmos_holding_create()
-            guard holding != 0 else {
-                hidingLog.error("holding Space not created")
-                return false
-            }
-            created.append(holding)
-            next.spaces.append(holding)
-        }
-        if wantsBelow {
-            under = Self.createBelow()
-            if under == 0 {
-                hidingLog.error("no Space under the desktop; the agent workspace's windows go to the holding Space")
-            } else {
-                created.append(under)
-                // First, where a Kosmos that predates the agent workspace never reuses it.
-                next.spaces.insert(under, at: 0)
-                next.belowSpaces.append(under)
-            }
-        }
-        let known = Set(next.windows.map(\.id))
-        let new = windows.filter { !known.contains($0) }
-        for id in new {
-            guard let owner = owners[id] else { return abandon(created) }
-            let original = SkyLight.spaces(of: id)?.first ?? 0
-            next.windows.append(.init(id: id, owner: owner, originalSpace: original))
-        }
-        if !record.publish(next) {
-            // The record's slot is full: drop the windows that no longer exist.
-            guard let rows = SkyLight.rows(next.windows.map(\.id)) else {
-                hidingLog.error("the recorded windows could not be read; not concealing")
-                return abandon(created)
-            }
-            let pruned = next.pruned(alive: Set(rows.map(\.id)), keeping: Set(ledger.entries.keys).union(windows))
-            guard record.publish(pruned) else {
-                hidingLog.error("the recovery record is full; not concealing")
-                return abandon(created)
-            }
-            next = pruned
-        }
-        state = next
-        if holding != 0 { space = holding }
-        if under != 0 { below = under }
-        return true
-    }
-
-    /// Destroys the Spaces created for a change never published, which hold no window.
-    private func abandon(_ created: [SpaceID]) -> Bool {
-        created.forEach { kosmos_space_destroy($0) }
-        return false
-    }
-
-    /// One level under the desktop Space of the main display's ordinary Space, at alpha 1: the
-    /// desktop picture covers its windows on every display, and macOS draws and captures them,
-    /// as `kosmos-probe dwell` held two apps' windows there for 5 minutes (docs/hiding.md).
-    /// 0 when the level does not read or the Space is not made.
-    private static func createBelow() -> SpaceID {
-        var level: Int32 = 0
-        guard let ordinary = Displays.current().ordinarySpace(original: nil), kosmos_space_level(ordinary, &level)
-        else { return 0 }
-        return kosmos_float_space_create(level - 1)
-    }
-
-    /// Records the Spaces windows slide in before any window enters them.
-    func createAnimationSpaces(_ count: Int, level: Int32) -> [SpaceID] {
-        guard load() else { return [] }
-        let created = (0..<count).map { _ in kosmos_float_space_create(level) }.filter { $0 != 0 }
-        if created.count < count { hidingLog.error("\(count - created.count) of \(count) animation Spaces not created") }
-        var next = state!
-        next.animationSpaces += created
-        guard record.publish(next) else {
-            hidingLog.error("the recovery record cannot take \(created.count) more animation Spaces")
-            created.forEach { kosmos_space_destroy($0) }
-            return []
-        }
-        state = next
-        return created
-    }
-
-    @discardableResult
-    func recover(keepingAnimationSpaces keeping: Bool,
-                 sparing: ((_ members: [WindowID], _ recorded: Set<WindowID>) -> Set<WindowID>)? = nil) -> Recovery.Outcome {
-        let outcome = Recovery.run(file: record, keepingAnimationSpaces: keeping, sparing: sparing)
-        hidingLog.notice("recovery: \(String(describing: outcome), privacy: .public)")
-        history.withLock { $0.forgetAll() }   // recovery's reveals are not in the history
-        peeked = [:]   // out already, as recovery leaves them
-        loaded = false
-        if !load() {
-            // Every batch fails at load() and recovers again, so this ledger decides nothing.
-            ledger = ConcealLedger()
-        } else if space == 0, below != 0, !prepare([], owners: [:], below: false) {
-            hidingLog.error("no holding Space after the Space under the desktop; a Kosmos before the agent workspace would reuse it")
-        }
-        return outcome
-    }
-
-    /// The ledger comes back from the Spaces' members, as after an incomplete recovery. A failed
-    /// row query keeps nothing concealed, as it could not tell a closed window.
-    func adopt() -> (Recovery.Outcome, Adoption) {
-        var adoption = Adoption()
-        let outcome = recover(keepingAnimationSpaces: false) { members, recorded in
-            guard let rows = SkyLight.rows(members) else {
-                hidingLog.error("the concealed windows' rows could not be read; restoring every one")
-                return []
-            }
-            adoption = Adoption(members: rows.map { .init(id: $0.id, parent: $0.parent, orderedIn: $0.orderedIn) }, recorded: recorded)
-            return adoption.windows
-        }
-        return (outcome, adoption)
-    }
-
-    /// kosmos_window_spaces leaves out the holding Space. A fullscreen Space counts too: an add
-    /// to an ordinary Space would take the window out of it.
-    private static func isOnAnySpace(_ window: WindowID) -> Bool {
-        SkyLight.spaces(of: window)?.isEmpty == false
-    }
+private func abs(_ duration: Duration) -> Duration {
+    duration < .zero ? .zero - duration : duration
 }

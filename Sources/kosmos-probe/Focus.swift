@@ -16,6 +16,7 @@
 //                                   menu or an empty workspace while it runs.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosCore
 import KosmosSkyLight
 

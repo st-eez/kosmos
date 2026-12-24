@@ -6,6 +6,7 @@
 // workspace no switch touches goes unnoticed; the probe stops when that workspace is shown.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosCore
 import KosmosIPC
 import KosmosRecovery
@@ -285,7 +286,15 @@ extension Pixels {
     func ready() -> String? {
         guard let state = kosmosState() else { return "Kosmos did not answer kosmos state" }
         if state.workspaces.first(where: { $0.name == workspace })?.shown != false { return "workspace \(workspace) is shown" }
-        guard inSpace(window, holding) else { return "the window is out of Kosmos's holding Space" }
+        if holding != 0 {
+            guard inSpace(window, holding) else { return "the window is out of Kosmos's holding Space" }
+        } else {
+            let appHidden = NSRunningApplication(processIdentifier: pid)?.isHidden == true
+            var minRef: CFTypeRef?
+            let minimized = AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minRef) == .success
+                && (minRef as? Bool) == true
+            guard appHidden || minimized else { return "the window is neither app-hidden nor minimized by Kosmos" }
+        }
         guard let frame = rowFrame(window), abs(frame.minX - rest.minX) < 1, abs(frame.minY - rest.minY) < 1,
               abs(frame.width - rest.width) < 1, abs(frame.height - rest.height) < 1 else {
             return "the window moved from \(rest) to \(rowFrame(window).map { "\($0)" } ?? "an unread frame")"
@@ -298,8 +307,10 @@ extension Pixels {
     func concealedAgain() -> String? {
         guard let state = kosmosState() else { return "Kosmos did not answer kosmos state" }
         guard state.workspaces.first(where: { $0.name == workspace })?.shown == true else { return nil }
-        var ids = [window]
-        kosmos_remove_windows(holding, &ids, 1)
+        if holding != 0 {
+            var ids = [window]
+            kosmos_remove_windows(holding, &ids, 1)
+        }
         return "workspace \(workspace) was shown during the peek, so the window stays revealed, as Kosmos has it"
     }
 }
@@ -488,12 +499,15 @@ extension Pixels {
         guard reply?.exitCode == 0 else { return fail("kosmos move-node-to-workspace failed: \(reply?.stderr ?? "no answer")") }
     }
     deadline = uptime() + 3000
-    var holding: UInt64?
-    while holding == nil && uptime() < deadline {
-        holding = RecordFile.peek(KosmosFiles.record)?.spaces.first { inSpace(window, $0) }
-        if holding == nil { pumpEvents(0.05) }
+    var concealed = false
+    while !concealed && uptime() < deadline {
+        if let rec = RecordFile.peek(KosmosFiles.record) {
+            concealed = rec.hiddenApps.contains { $0.pid == pid } || rec.minimizedWindows.contains { $0.id == window }
+        }
+        if !concealed { pumpEvents(0.05) }
     }
-    guard let holding else { return fail("Kosmos did not conceal it within 3 s") }
+    guard concealed else { return fail("Kosmos did not conceal it within 3 s") }
+    let holding: UInt64 = 0
     // Kosmos writes the window's tile on the workspace once the conceal is done.
     deadline = uptime() + 5000
     var frame = rowFrame(window), still = uptime()

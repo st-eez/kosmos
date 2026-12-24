@@ -13,6 +13,7 @@
 //                                   only when the terminal has Accessibility.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosSkyLight
 
 /// Prints its window id.

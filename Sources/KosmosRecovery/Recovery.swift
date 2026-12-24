@@ -1,4 +1,5 @@
-import CoreGraphics
+import AppKit
+import ApplicationServices
 import CKosmos
 import Foundation
 import KosmosSkyLight
@@ -6,21 +7,28 @@ import os
 
 private let recoveryLog = Logger(subsystem: "io.github.st-eez.kosmos", category: "recovery")
 
-/// Every step can run again after an interruption. The caller holds KosmosFiles.lock
-/// (docs/hiding.md).
+/// Restores Kosmos-hidden apps and Kosmos-minimized split windows on exit or crash.
+/// Every step is idempotent. The caller holds KosmosFiles.lock (docs/hiding.md).
 public enum Recovery {
+    public struct Spared: Equatable, Sendable {
+        public var apps: Set<ProcessIdentity>
+        public var windows: Set<RecoveryRecord.MinimizedWindow>
+
+        public init(apps: Set<ProcessIdentity> = [], windows: Set<RecoveryRecord.MinimizedWindow> = []) {
+            self.apps = apps
+            self.windows = windows
+        }
+    }
+
     public enum Outcome: Equatable, Sendable {
         case nothingRecorded
-        /// The record belongs to an earlier WindowServer, whose Spaces are gone.
+        /// The record belongs to an earlier WindowServer, whose apps and windows are gone.
         case staleSession
         /// The WindowServer could not be identified; the record is kept.
         case windowServerUnknown
-        /// `spaces` counts the Spaces read back as gone after their destroy.
-        case restored(windows: Int, spaces: Int)
-        /// A Kosmos took the record over: `kept` windows stay concealed and recorded, and the
-        /// rest were restored.
-        case adopted(kept: Int, restored: Int, spaces: Int)
-        /// Windows are left in a recorded Space or on no Space; the record is kept.
+        case restored(apps: Int, windows: Int)
+        case adopted(keptApps: Int, keptWindows: Int, restoredApps: Int, restoredWindows: Int)
+        /// Live hidden apps or minimized windows could not all be restored; the record is kept.
         case incomplete(remaining: Int)
 
         /// False when another attempt could restore more.
@@ -32,22 +40,18 @@ public enum Recovery {
         }
     }
 
-    /// kosmos-guardian's exit status after an attempt, or nil to attempt again, as it does
-    /// while another attempt could restore more, until `deadline`. `outcome` is nil while a
-    /// process the lock file does not name holds the lock, as a probe or a Kosmos that has not
-    /// taken the record over yet.
+    /// kosmos-guardian's exit status after an attempt, or nil to retry until `deadline`.
     public static func guardianExit(after outcome: Outcome?, at now: ContinuousClock.Instant,
                                     retryingUntil deadline: ContinuousClock.Instant) -> Int32? {
         if outcome?.isFinal == true { return 0 }
         return now < deadline ? nil : 1
     }
 
-    /// `keeping`: the running Kosmos keeps the Spaces windows slide in, recorded; after it
-    /// exits, and at its startup and quit, they go too. `sparing`, for a Kosmos that takes the
-    /// record over, names the windows that stay concealed, given the concealed members of the
-    /// holding Spaces and the recorded windows (docs/hiding.md).
-    public static func run(file: RecordFile, keepingAnimationSpaces keeping: Bool = false,
-                           sparing: ((_ members: [UInt32], _ recorded: Set<UInt32>) -> Set<UInt32>)? = nil) -> Outcome {
+    /// `sparing`, for a Kosmos that takes the record over across a handover, receives only
+    /// entries whose process identity is still alive and returns the ones to keep concealed.
+    public static func run(file: RecordFile,
+                           sparing: ((_ liveApps: [ProcessIdentity],
+                                      _ liveWindows: [RecoveryRecord.MinimizedWindow]) -> Spared)? = nil) -> Outcome {
         guard let record = file.read() else { return .nothingRecorded }
         guard let windowServer = ProcessIdentity.windowServer() else { return .windowServerUnknown }
         guard record.windowServer == windowServer else {
@@ -55,104 +59,130 @@ public enum Recovery {
             return .staleSession
         }
 
-        // An animation Space goes back to identity and alpha 1 first, so a window left in one
-        // shows where it is.
-        let animation = keeping ? [] : record.animationSpaces
-        for space in animation {
-            kosmos_space_set_transform(space, .identity)
-            kosmos_space_set_alpha(space, 1)
-        }
-        let recorded = record.spaces + animation
-        let (members, gone) = settledMembers(recorded, of: record)
-        let liveSpaces = recorded.filter { !gone.contains($0) }
-        let holding = Set(record.spaces)
-        let spared = sparing?(members.filter { holding.contains($0.key) }.values.flatMap { $0 }, Set(record.windows.map(\.id))) ?? []
-        // One snapshot of the displays and one read of the rows, so a display change during
-        // recovery cannot mix destinations.
-        let displays = Displays.current()
-        let named = Set(members.values.joined()).union(record.windows.map(\.id))
-        // Read as no window alive, a failed query would take every window out of its Space
-        // whether or not its add landed.
-        guard let rows = SkyLight.rows(Array(named)) else {
-            let remaining = Set(members.values.joined()).subtracting(spared).count
-            recoveryLog.error("the concealed windows' rows did not read; \(remaining) windows still concealed, keeping the record")
-            file.publish(record.keptAfterIncomplete(gone: gone, keepingAnimationSpaces: keeping))
-            return .incomplete(remaining: remaining)
-        }
-        let frames = Dictionary(rows.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
-        let original = Dictionary(record.windows.map { ($0.id, $0.originalSpace) }, uniquingKeysWith: { a, _ in a })
-        let plan = RecoveryPlan.make(members: members, recorded: record.windows.map(\.id), sparing: spared, alive: Set(frames.keys),
-                                     isOnAnySpace: { SkyLight.spaces(of: $0).map { !$0.isEmpty } },
-                                     destination: { destination(for: frames[$0], original: original[$0], in: displays) })
+        let liveApps = record.hiddenApps.filter { ProcessIdentity.of($0.pid) == $0 }
+        let liveWindows = record.minimizedWindows.filter { ProcessIdentity.of($0.owner.pid) == $0.owner }
+        let spared = sparing?(liveApps, liveWindows) ?? Spared()
+        let liveSet = Set(liveApps).union(liveWindows.map(\.owner))
+        let plan = RecoveryPlan.make(record: record, isAlive: liveSet.contains, spared: spared)
 
-        // Adds land before any removal is sent: a window removed from its only Space lands
-        // on whichever Space is active, which can be a native fullscreen one.
-        for (destination, windows) in plan.adds {
-            var ids = windows
-            kosmos_add_windows(destination, &ids, ids.count, true)
-            _ = kosmos_barrier(destination)
-        }
-        for (space, windows) in plan.removals(landed: displays.isInOrdinarySpace) {
-            var ids = windows
-            kosmos_remove_windows(space, &ids, ids.count)
-            _ = kosmos_barrier(space)
+        // 1. Unhide all un-spared hidden apps under one shared deadline (no AX needed).
+        let (restoredApps, stillHiddenApps) = unhide(apps: plan.appsToUnhide)
+
+        // 2. Unminimize all un-spared split-app windows (best-effort via Accessibility).
+        var stillMinimizedWindows: Set<RecoveryRecord.MinimizedWindow> = []
+        var restoredWindows = 0
+        if !plan.windowsToUnminimize.isEmpty {
+            let liveRows = SkyLight.rows(plan.windowsToUnminimize.map(\.id)).map { Set($0.map(\.id)) }
+            let existing = plan.windowsToUnminimize.filter { liveRows?.contains($0.id) != false }
+            if !existing.isEmpty {
+                if AXIsProcessTrusted() {
+                    let grouped = Dictionary(grouping: existing, by: \.owner)
+                    for (owner, windows) in grouped {
+                        guard ProcessIdentity.of(owner.pid) == owner else { continue }
+                        let failed = unminimize(windows: windows, pid: owner.pid)
+                        restoredWindows += windows.count - failed.count
+                        stillMinimizedWindows.formUnion(failed)
+                    }
+                } else {
+                    recoveryLog.error("Accessibility not granted during recovery; \(existing.count) minimized windows left for the user to restore from the Dock")
+                    stillMinimizedWindows.formUnion(existing)
+                }
+            }
         }
 
-        let handled = Set(plan.adds.values.joined()).union(plan.removalsBySpace.values.joined())
-        let after = SpaceMembers.read(liveSpaces, of: record)
-        let remaining = plan.remaining(after.members)
-        // A failed query cannot tell a closed window from one left on no Space, so each
-        // window with no Space counts as left there.
-        let alive = SkyLight.rows(Array(plan.windows)).map { Set($0.map(\.id)) }
-        let onNoSpace = { (window: UInt32) in alive?.contains(window) != false && (SkyLight.spaces(of: window) ?? []).isEmpty }
-        guard alive != nil, plan.isComplete(remainingMembers: remaining, isOnNoSpace: onNoSpace) else {
-            let withoutSpace = plan.windows.filter(onNoSpace).count
-            let unread = alive == nil ? ", the rows unread" : ""
-            recoveryLog.error("\(remaining) windows still concealed, \(withoutSpace) on no Space\(unread, privacy: .public); keeping the record")
-            file.publish(record.keptAfterIncomplete(gone: gone.union(after.gone), keepingAnimationSpaces: keeping))
-            return .incomplete(remaining: remaining + withoutSpace)
-        }
-        // A destroy is only sent, and one that leaves a Space holding another process's
-        // windows is unconfirmed, so a barrier and a read show each Space gone or not.
-        let destroying = liveSpaces.filter { !plan.sparedSpaces.contains($0) }
-        for space in destroying { kosmos_space_destroy(space) }
-        let left = destroying.filter { space in
-            _ = kosmos_barrier(space)
-            return SkyLight.windows(in: space) != nil
-        }
-        if !left.isEmpty { recoveryLog.error("\(left.count) Spaces still exist after their destroy; keeping them in the record") }
-        if let kept = record.keptAfterRestore(left: Set(left).union(plan.sparedSpaces), keepingAnimationSpaces: keeping,
-                                               sparing: spared) {
+        let remaining = stillHiddenApps.count + stillMinimizedWindows.count
+        if let kept = plan.remainingRecord(windowServer: windowServer, stillHiddenApps: stillHiddenApps,
+                                           stillMinimizedWindows: stillMinimizedWindows) {
             file.publish(kept)
         } else {
             file.clear()
         }
-        let destroyed = destroying.count - left.count
-        guard !spared.isEmpty else {
-            recoveryLog.notice("restored \(handled.count) windows, destroyed \(destroyed) Spaces")
-            return .restored(windows: handled.count, spaces: destroyed)
+
+        if remaining > 0 {
+            recoveryLog.error("recovery incomplete: \(stillHiddenApps.count) apps still hidden, \(stillMinimizedWindows.count) windows still minimized")
+            return .incomplete(remaining: remaining)
         }
-        recoveryLog.notice("kept \(spared.count) windows concealed, restored \(handled.count), destroyed \(destroyed) Spaces")
-        return .adopted(kept: spared.count, restored: handled.count, spaces: destroyed)
+        if !plan.sparedApps.isEmpty || !plan.sparedWindows.isEmpty {
+            recoveryLog.notice("adopted \(plan.sparedApps.count) hidden apps and \(plan.sparedWindows.count) minimized windows; restored \(restoredApps) apps and \(restoredWindows) windows")
+            return .adopted(keptApps: plan.sparedApps.count, keptWindows: plan.sparedWindows.count,
+                            restoredApps: restoredApps, restoredWindows: restoredWindows)
+        }
+        recoveryLog.notice("restored \(restoredApps) hidden apps and \(restoredWindows) minimized windows")
+        return .restored(apps: restoredApps, windows: restoredWindows)
     }
 
-    /// An operation sent just before Kosmos died may still be landing, so the members are
-    /// read until two reads 100 ms apart agree, for about 1 s at most.
-    private static func settledMembers(_ spaces: [UInt64], of record: RecoveryRecord)
-        -> (members: [UInt64: [UInt32]], gone: Set<UInt64>) {
-        var previous = SpaceMembers.read(spaces, of: record)
-        let existing = spaces.filter { !previous.gone.contains($0) }
-        for _ in 0..<10 {
-            usleep(100_000)
-            let current = SpaceMembers.read(existing, of: record)
-            if current.members == previous.members { break }
-            previous.members = current.members
+    private static func unhide(apps: [ProcessIdentity]) -> (restored: Int, stillHidden: Set<ProcessIdentity>) {
+        var pending: [(identity: ProcessIdentity, app: NSRunningApplication)] = []
+        for identity in apps {
+            guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated, app.isHidden else {
+                continue
+            }
+            _ = app.unhide()
+            pending.append((identity, app))
         }
-        return (previous.members, previous.gone)
+        guard !pending.isEmpty else { return (0, []) }
+        var restored = 0
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while !pending.isEmpty {
+            pending.removeAll { entry in
+                if entry.app.isTerminated || !entry.app.isHidden {
+                    restored += 1
+                    return true
+                }
+                return false
+            }
+            if pending.isEmpty || ContinuousClock.now >= deadline { break }
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+        }
+        for entry in pending {
+            recoveryLog.error("recovery could not confirm unhide of pid \(entry.identity.pid)")
+        }
+        return (restored, Set(pending.map(\.identity)))
     }
 
-    private static func destination(for frame: CGRect?, original: UInt64?, in displays: Displays) -> UInt64? {
-        if let frame, let space = displays.currentSpace(at: CGPoint(x: frame.midX, y: frame.midY)) { return space }
-        return displays.ordinarySpace(original: original)
+    private static func unminimize(windows: [RecoveryRecord.MinimizedWindow], pid: Int32) -> [RecoveryRecord.MinimizedWindow] {
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 1.0)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &ref) == .success,
+              let elements = ref as? [AXUIElement] else {
+            return windows
+        }
+        var byID: [UInt32: AXUIElement] = [:]
+        for element in elements {
+            var wid: UInt32 = 0
+            if _AXUIElementGetWindow(element, &wid) == .success, wid != 0 { byID[wid] = element }
+        }
+        var failed: [RecoveryRecord.MinimizedWindow] = []
+        var pending: [(window: RecoveryRecord.MinimizedWindow, element: AXUIElement)] = []
+        for window in windows {
+            guard let element = byID[window.id] else { continue }
+            var minRef: CFTypeRef?
+            let wasMin = AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minRef) == .success
+                && (minRef as? Bool) == true
+            guard wasMin else { continue }
+            let err = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            if err == .success {
+                pending.append((window, element))
+            } else {
+                recoveryLog.error("recovery could not unminimize window \(window.id) (pid \(pid), err \(err.rawValue))")
+                failed.append(window)
+            }
+        }
+        let deadline = ContinuousClock.now + .milliseconds(600)
+        while !pending.isEmpty {
+            pending.removeAll { entry in
+                var check: CFTypeRef?
+                return AXUIElementCopyAttributeValue(entry.element, kAXMinimizedAttribute as CFString, &check) == .success
+                    && (check as? Bool) == false
+            }
+            if pending.isEmpty || ContinuousClock.now >= deadline { break }
+            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
+        }
+        for entry in pending {
+            recoveryLog.error("recovery could not confirm unminimize of window \(entry.window.id) (pid \(pid))")
+            failed.append(entry.window)
+        }
+        return failed
     }
 }

@@ -747,17 +747,6 @@ public struct Session: Sendable {
         }
     }
 
-    /// The windows of `hide` that lose their ordinary Space as they are concealed
-    /// (docs/displays.md).
-    public func stripped(_ hide: [WindowID], latest: (WindowID) -> WindowID?) -> Set<WindowID> {
-        guard monitors.count > 1 else { return [] }
-        return Set(hide.filter { window in
-            guard let recent = latest(window), let shown = home[recent], isShown(shown),
-                  !isParked(recent), let own = home[window] else { return false }
-            return monitor(of: own).id != monitor(of: shown).id
-        })
-    }
-
     public var shownFloatingWindows: [WindowID] { shownWorkspaces.flatMap { workspaces[$0]!.floating } }
 
     /// Targets for the shown workspaces' floating windows on a display showing another workspace

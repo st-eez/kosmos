@@ -1,12 +1,6 @@
 import Testing
 @testable import KosmosSkyLight
 
-/// The check names classes and initializers this macOS has, so a typo in it would turn hiding
-/// off here too.
-@Test func thisMacOSHasEveryBridgedOperation() {
-    #expect(SkyLight.missingBridgedOperation == nil)
-}
-
 /// A window event carries the window id at offset 0, and a Space membership event at offset 8,
 /// after a 64 bit Space id. A payload too short for it gives no event.
 @Test func eventsReadTheWindowAtTheirOffset() {

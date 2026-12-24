@@ -98,29 +98,6 @@ public struct Border: Equatable, Sendable {
     }
 }
 
-/// A sliding window's ring, which each display frame of the slide places in one of the border
-/// windows BorderPool gave the window, each covering its own display (docs/borders.md).
-public struct SlideRing: Equatable, Sendable {
-    public var lineWidth: CGFloat
-    /// The display each border window covers.
-    public var displays: [Monitor]
-
-    public init(lineWidth: CGFloat, displays: [Monitor]) {
-        self.lineWidth = lineWidth
-        self.displays = displays
-    }
-
-    /// The index of the window that shows the ring around `shown`, the one on the display
-    /// holding the largest part of it, as a border at rest goes, and the ring's frame in that
-    /// window's layer, from the window's bottom left. Nil when none of the displays holds any of
-    /// it.
-    public func place(around shown: CGRect) -> (index: Int, frame: CGRect)? {
-        guard let index = Border.display(holding: shown, of: displays) else { return nil }
-        let ring = shown.insetBy(dx: -lineWidth, dy: -lineWidth), display = displays[index].frame
-        return (index, CGRect(x: ring.minX - display.minX, y: display.maxY - ring.maxY, width: ring.width, height: ring.height))
-    }
-}
-
 /// A border as its window shows it.
 public struct ShownBorder: Equatable, Sendable {
     public var border: Border

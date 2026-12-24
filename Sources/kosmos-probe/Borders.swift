@@ -22,6 +22,7 @@
 //                                   slide steps them.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosCore
 import KosmosSkyLight
 @preconcurrency import ScreenCaptureKit

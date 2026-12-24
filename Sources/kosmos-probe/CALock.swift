@@ -22,6 +22,7 @@
 //                                   empty.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import Synchronization
 
 /// A span of time on CACurrentMediaTime's clock.

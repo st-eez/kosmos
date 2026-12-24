@@ -13,12 +13,11 @@ extension Controller {
         guard managing, !sessionLocked, let name = session.workspace(of: id) else { return }
         // Recorded for a concealed, hidden or parked window too, and nothing more.
         guard ledger.changed(id, to: frame, changedAt: changedAt, landed: landed) == .other,
-              !hiding.isConcealed(id), session.isShown(name), !session.isParked(id) else { return }
+              !isConcealed(id), session.isShown(name), !session.isParked(id) else { return }
         let button = changedAt.map { leftButton.state(at: $0) } ?? .up
         // The user moves or resizes it, unless the change is its own write landing after the
         // read back, as the other tiles' reflow at a lift lands while the user drags.
         if button != .up {
-            slides?.changedInPress(id, to: frame)
             titleWatch.end(id)
         }
         // Seen smaller than its minimum, the window loses it. During a press, the mouse up
@@ -224,7 +223,6 @@ extension Controller {
         }
         modifierDrag = drag
         titleWatch.end(grab.window)
-        slides?.end(grab.window, "as a modifier drag took it")
         // A Dock click before this press no longer brings the pointer (ActivationInput.bringsPointer).
         clickedWindow = 0
         dragLog.info("""

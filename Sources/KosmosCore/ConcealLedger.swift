@@ -1,141 +1,182 @@
-/// A Space's id, as SkyLight's calls take it.
-public typealias SpaceID = UInt64
-
-/// Which Space holds each concealed window (docs/hiding.md). Only the bridge queue changes
-/// it, in batch order, so a reveal undoes what was really done.
+/// Pure concealment state machine planning whole-app hiding (`NSRunningApplication.hide/unhide`)
+/// and split-app window minimization (`kAXMinimizedAttribute`) for regular apps (docs/hiding.md).
 public struct ConcealLedger: Equatable, Sendable {
-    public struct Batch: Equatable, Sendable {
-        /// Revealed windows, by the concealing Space they leave.
-        public var removals: [SpaceID: [WindowID]] = [:]
-        /// Revealed windows on no other Space, to add to an ordinary one before their removal.
-        /// The add strips only managed Spaces, so it leaves them in the concealing Space.
-        public var adds: [WindowID] = []
-        /// Windows concealed for the first time, which keep their ordinary Space unless in
-        /// `strip` (docs/displays.md).
-        public var fresh: [WindowID] = []
-        public var strip: [WindowID] = []
-        /// Concealed windows that change concealing Space, between the holding Space and the
-        /// one under the desktop: each is added to its new Space before its removal from the
-        /// old, so it never shows (docs/hiding.md).
-        public var moves: [WindowID] = []
-        public var mustBeIn: [WindowID: SpaceID] = [:]
+    public struct AppDemand: Equatable, Sendable {
+        /// Managed, non-parked windows that must be visible now (shown workspaces plus any active peek).
+        public var wantedVisible: Set<WindowID>
+        /// Managed, non-parked windows that must be concealed now (hidden workspaces minus any active peek).
+        public var wantedHidden: Set<WindowID>
+        /// True when whole-app hide would conceal something it must not (such as a native fullscreen
+        /// window, a dragged window, or an unmanaged visible window on screen).
+        public var blocksWholeAppHide: Bool
 
-        public var touched: Set<SpaceID> { Set(mustBeIn.values).union(removals.keys) }
-
-        public func isDone(members: [SpaceID: Set<WindowID>]) -> Bool { failed(members: members).isEmpty }
-
-        /// A concealed window its Space does not list, or a revealed one it still lists. A Space
-        /// missing from `members`, whose read failed, fails each of its windows.
-        public func failed(members: [SpaceID: Set<WindowID>]) -> Set<WindowID> {
-            var failed = Set(mustBeIn.filter { members[$0.value]?.contains($0.key) != true }.keys)
-            for (space, windows) in removals {
-                failed.formUnion(windows.filter { members[space]?.contains($0) != false })
-            }
-            return failed
-        }
-
-        /// The batch less the windows it failed when none is ordered in: each closed or was
-        /// ordered out after its row read, as at Command-W right before a switch. Nil when one
-        /// is still ordered in (docs/hiding.md).
-        public func confirmed(members: [SpaceID: Set<WindowID>],
-                              orderedIn: (Set<WindowID>) -> Set<WindowID>) -> (batch: Batch, left: Set<WindowID>)? {
-            let left = failed(members: members)
-            guard !left.isEmpty else { return (self, []) }
-            guard orderedIn(left).isEmpty else { return nil }
-            var batch = self
-            batch.removals = removals.mapValues { $0.filter { !left.contains($0) } }
-            batch.adds.removeAll(where: left.contains)
-            batch.fresh.removeAll(where: left.contains)
-            batch.strip.removeAll(where: left.contains)
-            batch.moves.removeAll(where: left.contains)
-            batch.mustBeIn = mustBeIn.filter { !left.contains($0.key) }
-            return (batch, left)
-        }
-
-        /// An added window leaves the concealing Space only once its add landed: removed from
-        /// its only Space, it would land on the active Space, which can be a fullscreen one.
-        public func removals(landed: (WindowID) -> Bool) -> [SpaceID: [WindowID]] {
-            let failed = Set(adds.filter { !landed($0) })
-            return removals.mapValues { $0.filter { !failed.contains($0) } }
+        public init(wantedVisible: Set<WindowID> = [], wantedHidden: Set<WindowID> = [],
+                    blocksWholeAppHide: Bool = false) {
+            self.wantedVisible = wantedVisible
+            self.wantedHidden = wantedHidden
+            self.blocksWholeAppHide = blocksWholeAppHide
         }
     }
 
-    /// Each concealed window's concealing Space.
-    public private(set) var entries: [WindowID: SpaceID] = [:]
+    /// Operations executed BEFORE focus switches to the incoming workspace.
+    public struct RevealStep: Equatable, Sendable {
+        /// Windows of a currently-hidden app transitioning to split mode: minimized while the app
+        /// is still hidden so they never flash on screen when the app unhides.
+        public var minimizeBeforeUnhide: [Int32: [WindowID]] = [:]
+        /// Apps to unhide via `NSRunningApplication.unhide()`.
+        public var unhideApps: [Int32] = []
+        /// Kosmos-minimized windows to restore via `kAXMinimizedAttribute = false`.
+        public var unminimizeWindows: [Int32: [WindowID]] = [:]
 
-    public init(entries: [WindowID: SpaceID] = [:]) {
-        self.entries = entries
-    }
-
-    /// For a recovery that could not restore every window. Nil when any Space's members
-    /// could not be read: a guess could strand a window.
-    public static func rebuilt(members: [SpaceID: [WindowID]?]) -> ConcealLedger? {
-        var entries: [WindowID: SpaceID] = [:]
-        for (space, windows) in members {
-            guard let windows else { return nil }
-            for window in windows { entries[window] = space }
+        public var isEmpty: Bool {
+            minimizeBeforeUnhide.isEmpty && unhideApps.isEmpty && unminimizeWindows.isEmpty
         }
-        return ConcealLedger(entries: entries)
     }
 
-    /// The windows of `hide` a batch conceals. One with no row among `rows`, or new to the
-    /// record and not `owned`, as its owner was not identified, is left out. With the rows
-    /// unread, nil, none is left out, so a window new to the record stops the batch
-    /// (docs/hiding.md).
-    public static func concealing(_ hide: [WindowID], rows: Set<WindowID>?, recorded: Set<WindowID>,
-                                  owned: Set<WindowID>) -> [WindowID] {
-        guard let rows else { return hide }
-        return hide.filter { recorded.contains($0) ? rows.contains($0) : owned.contains($0) }
-    }
+    /// Operations executed AFTER focus leaves outgoing apps.
+    public struct ConcealStep: Equatable, Sendable {
+        /// Apps to hide whole via `NSRunningApplication.hide()`.
+        public var hideApps: [Int32] = []
+        /// Windows of unhidden apps to minimize via `kAXMinimizedAttribute = true`.
+        public var minimizeWindows: [Int32: [WindowID]] = [:]
 
-    /// A revealed window on no other Space, as `isOnAnySpace` reads it now, is added to an
-    /// ordinary one first: removing it would leave it on none. The windows of `below` go to
-    /// `under`, the Space under the desktop, stripped of their ordinary Space; with no such
-    /// Space, 0, they go to `space` (docs/hiding.md).
-    public func batch(show: [WindowID], hide: [WindowID], stripping: Set<WindowID> = [], into space: SpaceID,
-                      below: Set<WindowID> = [], under: SpaceID = 0, isOnAnySpace: (WindowID) -> Bool) -> Batch {
-        var batch = Batch()
-        for window in show {
-            guard let held = entries[window] else { continue }
-            if !isOnAnySpace(window) { batch.adds.append(window) }
-            batch.removals[held, default: []].append(window)
+        public var isEmpty: Bool {
+            hideApps.isEmpty && minimizeWindows.isEmpty
         }
-        for window in Set(hide).sorted() {
-            let target = below.contains(window) && under != 0 ? under : space
-            if let held = entries[window] {
-                batch.mustBeIn[window] = held
-                // One left in an older holding Space stays there.
-                guard target != 0, (held == under) != (target == under) else { continue }
-                batch.moves.append(window)
-                batch.removals[held, default: []].append(window)
-                batch.mustBeIn[window] = target
+    }
+
+    public struct Plan: Equatable, Sendable {
+        public var reveal = RevealStep()
+        public var conceal = ConcealStep()
+
+        public var isEmpty: Bool { reveal.isEmpty && conceal.isEmpty }
+    }
+
+    /// Apps Kosmos currently holds hidden via `NSRunningApplication.hide()`.
+    public private(set) var hiddenApps: Set<Int32> = []
+    /// Windows Kosmos currently holds minimized via `kAXMinimizedAttribute = true`, mapped to their owning pid.
+    public private(set) var minimizedOwners: [WindowID: Int32] = [:]
+
+    public init(hiddenApps: Set<Int32> = [], minimizedOwners: [WindowID: Int32] = [:]) {
+        self.hiddenApps = hiddenApps
+        self.minimizedOwners = minimizedOwners
+    }
+
+    public func isAppHidden(_ pid: Int32) -> Bool { hiddenApps.contains(pid) }
+
+    public func isWindowMinimized(_ id: WindowID) -> Bool { minimizedOwners[id] != nil }
+
+    public func isConcealed(_ id: WindowID, pid: Int32?) -> Bool {
+        minimizedOwners[id] != nil || pid.map(hiddenApps.contains) == true
+    }
+
+    /// Computes ordered reveal and conceal steps from the current ledger state to `demands`.
+    /// When `canConceal` is false, all Kosmos-concealed apps and windows are revealed and nothing
+    /// new is concealed. `holdingApps` and `holdingWindows` preserve adopted entries whose
+    /// windows have not been admitted yet during startup handover.
+    public func plan(demands: [Int32: AppDemand], canConceal: Bool = true,
+                     holdingApps: Set<Int32> = [], holdingWindows: [WindowID: Int32] = [:]) -> Plan {
+        var minimizedByPID: [Int32: Set<WindowID>] = [:]
+        for (window, pid) in minimizedOwners {
+            minimizedByPID[pid, default: []].insert(window)
+        }
+        var heldWindowsByPID: [Int32: Set<WindowID>] = [:]
+        for (window, pid) in holdingWindows {
+            heldWindowsByPID[pid, default: []].insert(window)
+        }
+
+        let allPIDs = Set(demands.keys).union(hiddenApps).union(minimizedByPID.keys).sorted()
+        var plan = Plan()
+
+        for pid in allPIDs {
+            var demand = demands[pid] ?? AppDemand()
+            demand.wantedHidden.subtract(demand.wantedVisible)
+            let wasHidden = hiddenApps.contains(pid)
+            let currentlyMinimized = minimizedByPID[pid] ?? []
+            let heldWindows = heldWindowsByPID[pid] ?? []
+
+            // Case 0: cannot conceal -> reveal everything Kosmos holds.
+            if !canConceal {
+                if wasHidden { plan.reveal.unhideApps.append(pid) }
+                if !currentlyMinimized.isEmpty {
+                    plan.reveal.unminimizeWindows[pid] = currentlyMinimized.sorted()
+                }
                 continue
             }
-            batch.fresh.append(window)
-            if stripping.contains(window) || target == under { batch.strip.append(window) }
-            batch.mustBeIn[window] = target
+
+            // Case 1: nothing wanted hidden yet -> reveal everything not held by startup adoption.
+            if demand.wantedHidden.isEmpty {
+                if wasHidden, !holdingApps.contains(pid) {
+                    plan.reveal.unhideApps.append(pid)
+                }
+                let unmin = currentlyMinimized.subtracting(heldWindows.subtracting(demand.wantedVisible)).sorted()
+                if !unmin.isEmpty {
+                    plan.reveal.unminimizeWindows[pid] = unmin
+                }
+                continue
+            }
+
+            let effectiveHidden = demand.wantedHidden.union(heldWindows.subtracting(demand.wantedVisible))
+
+            // Whole-app hidden: only hidden windows, nothing blocking whole-app hide.
+            if demand.wantedVisible.isEmpty && !demand.blocksWholeAppHide {
+                if !wasHidden { plan.conceal.hideApps.append(pid) }
+                let staleMinimized = currentlyMinimized.subtracting(effectiveHidden)
+                if !staleMinimized.isEmpty {
+                    plan.reveal.unminimizeWindows[pid] = staleMinimized.sorted()
+                }
+                continue
+            }
+
+            // Split-app minimized: some visible or blocked, some wanted hidden.
+            let toMinimize = effectiveHidden.subtracting(currentlyMinimized).sorted()
+            let toUnminimize = currentlyMinimized.subtracting(effectiveHidden).sorted()
+
+            if wasHidden {
+                // Zero-flash transition: minimize hidden windows while the app is still hidden,
+                // then unhide the app, then unminimize any previously-minimized visible windows.
+                if !toMinimize.isEmpty { plan.reveal.minimizeBeforeUnhide[pid] = toMinimize }
+                plan.reveal.unhideApps.append(pid)
+                if !toUnminimize.isEmpty { plan.reveal.unminimizeWindows[pid] = toUnminimize }
+            } else {
+                if !toUnminimize.isEmpty { plan.reveal.unminimizeWindows[pid] = toUnminimize }
+                if !toMinimize.isEmpty { plan.conceal.minimizeWindows[pid] = toMinimize }
+            }
         }
-        return batch
+
+        return plan
     }
 
-    /// For windows that left their concealing Space on their own, as a deselected native tab
-    /// does (kosmos-probe tabs).
-    public mutating func forget(_ windows: [WindowID]) {
-        for window in windows { entries[window] = nil }
+    /// Commits only the reveal operations that actually confirmed on macOS.
+    public mutating func commitReveal(minimizedBeforeUnhide: [WindowID: Int32] = [:], unhiddenApps: Set<Int32> = [],
+                                      unminimizedWindows: Set<WindowID> = []) {
+        for (id, pid) in minimizedBeforeUnhide { minimizedOwners[id] = pid }
+        hiddenApps.subtract(unhiddenApps)
+        for id in unminimizedWindows { minimizedOwners[id] = nil }
     }
 
-    /// A failed `members` read, nil, keeps the Space's windows. A window the ledger does not
-    /// hold departs when `settled`: one alive on no Space stays for recovery to restore.
-    public func departed(_ windows: [WindowID], members: (SpaceID) -> [WindowID]?, settled: (WindowID) -> Bool) -> [WindowID] {
-        windows.filter { window in
-            guard let space = entries[window] else { return settled(window) }
-            return members(space).map { !$0.contains(window) } ?? false
-        }
+    /// Commits only the conceal operations that actually confirmed on macOS.
+    public mutating func commitConceal(hiddenApps newlyHidden: Set<Int32> = [],
+                                       minimizedWindows newlyMinimized: [WindowID: Int32] = [:]) {
+        hiddenApps.formUnion(newlyHidden)
+        for (id, pid) in newlyMinimized { minimizedOwners[id] = pid }
     }
 
-    /// Once the batch is confirmed.
-    public mutating func commit(_ batch: Batch) {
-        for window in batch.removals.values.joined() { entries[window] = nil }
-        for window in batch.fresh + batch.moves { entries[window] = batch.mustBeIn[window] }
+    /// Removes `pid` from hidden tracking (external unhide via Cmd-Tab, Dock, or app self-unhide).
+    @discardableResult
+    public mutating func removeHiddenApp(_ pid: Int32) -> Bool {
+        hiddenApps.remove(pid) != nil
+    }
+
+    /// Removes `id` from minimized tracking (external unminimize, window close, or tab replace).
+    @discardableResult
+    public mutating func removeMinimized(_ id: WindowID) -> Bool {
+        minimizedOwners.removeValue(forKey: id) != nil
+    }
+
+    /// Drops an exited app and all of its minimized windows.
+    public mutating func forget(app pid: Int32) {
+        hiddenApps.remove(pid)
+        minimizedOwners = minimizedOwners.filter { $0.value != pid }
     }
 }

@@ -67,4 +67,5 @@ int64_t kosmos_sweep_perform(int index, uint32_t window);
 // calls this between sweep calls.
 void kosmos_sweep_reset(uint32_t window, CGRect rest);
 
+#include "BridgedSpaces.h"
 #include "Peek.h"

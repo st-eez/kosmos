@@ -180,7 +180,7 @@ class RepoLintTests(unittest.TestCase):
             "Sources/KosmosApp/NewBox.swift": "final class Box: @unchecked Sendable {}\n",
             "Sources/KosmosApp/QualifiedBox.swift": "final class QBox: @unchecked Swift.Sendable {}\n",
             "Sources/KosmosApp/ExtBox.swift": "struct S {}\nextension S: @unchecked Swift.Sendable {}\n",
-            "Sources/KosmosApp/Hiding.swift": "final class HidingStore: @unchecked Sendable {}\n",
+            "Sources/KosmosApp/FocusKillSwitch.swift": "final class AllowedBox: @unchecked Sendable {}\n",
             "Sources/KosmosApp/CommentOnly.swift": "// @unchecked Sendable\n",
         })
         with tmp:
@@ -218,6 +218,19 @@ class RepoLintTests(unittest.TestCase):
             findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1, findings)
             self.assertIn("kosmos/hook-executable", findings[0])
+
+    def test_no_bridged_spaces_rejects_prod_and_allows_probes(self) -> None:
+        tmp, root, files, owned = self.make_repo({
+            "Sources/KosmosApp/Bad.swift": "func f() { _ = kosmos_holding_create() }\n",
+            "Sources/CKosmos/Bad.m": 'Class c = NSClassFromString(@"SLSBridgedSpaceCreateOperation");\n',
+            "Sources/KosmosApp/CommentOnly.swift": "// SLSBridgedSpaceCreateOperation is disabled on macOS 27.3+\nlet ok = 1\n",
+            "Sources/CKosmosSweep/Probe.m": 'Class c = NSClassFromString(@"SLSBridgedSpaceCreateOperation");\n',
+            "Sources/kosmos-probe/Probe.swift": "func p() { _ = kosmos_holding_create() }\n",
+        })
+        with tmp:
+            findings = LINT.check_repo(root, files, owned)
+            self.assertEqual(len(findings), 2, findings)
+            self.assertTrue(all("kosmos/no-bridged-spaces" in f for f in findings))
 
 
 if __name__ == "__main__":

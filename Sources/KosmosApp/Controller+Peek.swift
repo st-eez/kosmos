@@ -16,6 +16,8 @@ struct PeekBook {
     var retryAt: ContinuousClock.Instant?
     /// A display change not yet applied, which refuses peeks (Peeks.prepare).
     var displaysChanging = false
+    /// Window currently revealed out of concealment for an active peek.
+    var revealedWindow: WindowID?
 }
 
 /// When each step of a peek came, for its log line.
@@ -34,7 +36,7 @@ extension Controller {
     /// else once the window shows past its display's edge, holding the connection until the
     /// CLI reports its command's end (docs/hiding.md, docs/ipc.md).
     func peek(_ window: WindowID) async -> Reply {
-        guard hiding.isConcealed(window), !hiding.isUnderDesktop(window) else { return Reply(Response()) }
+        guard isConcealed(window) else { return Reply(Response()) }
         var asked = 0
         let answer: Response? = await withCheckedContinuation { continuation in
             let number = peeking.peeks.request(window)
@@ -109,13 +111,13 @@ extension Controller {
     func writeOwedPeekFrames() {
         let owed = peeking.frames.owed
         guard !owed.isEmpty else { return }
-        for window in owed.keys where !hiding.isConcealed(window) { peeking.frames.forget(window) }
-        writeFrames(owed.filter { hiding.isConcealed($0.key) })
+        for window in owed.keys where !isConcealed(window) { peeking.frames.forget(window) }
+        writeFrames(owed.filter { isConcealed($0.key) })
     }
 
     private func preparePeek(_ window: WindowID) -> Peeks.Preparation {
         let name = session.workspace(of: window)
-        let concealed = managing && hiding.canConceal && hiding.isConcealed(window) && !order.reveals(window)
+        let concealed = managing && hiding.canConceal && isConcealed(window) && !order.reveals(window)
             && name.map { !session.isShown($0) } == true && !session.isParked(window)
             && owner[window].flatMap(inventory.worker)?.answers == true
         let monitor = name.map { session.monitor(of: $0) }
@@ -155,10 +157,12 @@ extension Controller {
                 after(Peeks.moveBound) { $0.stepPeeks { $0.moveEnded(peek.number) } }
             case .reveal(let peek):
                 peeking.records[peek.number]?.landed = .now
-                let display = session.workspace(of: peek.window).map { session.monitor(of: $0).id }
-                hiding.peek(peek.window, on: display) { [weak self] out in
-                    self?.peeking.records[peek.number]?.out = .now
-                    self?.stepPeeks { $0.revealed(peek.number, out) }
+                peeking.revealedWindow = peek.window
+                hiding.apply { [weak self] _, _ in
+                    guard let self else { return }
+                    let out = !self.isConcealed(peek.window)
+                    self.peeking.records[peek.number]?.out = .now
+                    self.stepPeeks { $0.revealed(peek.number, out) }
                 }
             case .settle(let peek):
                 after(Peeks.settle) { $0.stepPeeks { $0.settled(peek.number) } }
@@ -188,22 +192,23 @@ extension Controller {
         }
         let ended = ContinuousClock.now
         let back = peeking.frames.ended(peek.window, rest: rest)
+        if peeking.revealedWindow == peek.window { peeking.revealedWindow = nil }
         if conceal {
             let batch = order.addSent(hide: [peek.window])
-            hiding.apply(show: [], on: [:], hide: [peek.window], stripping: []) { [weak self] result, _ in
+            hiding.apply { [weak self] result, _ in
                 guard let self else { return }
-                sendWrites(order.done(batch.number))
-                sendReadyBatches()
+                self.sendWrites(self.order.done(batch.number))
+                self.sendReadyBatches()
                 switch result {
                 case .confirmed: break
                 case .revealedOnly:
                     controllerLog.error("guardian not ready: \(peek.window) was not concealed again after its peek")
-                    needsResync = true
-                case .failed:
-                    controllerLog.error("the conceal after a peek of \(peek.window) failed; recovery ran")
-                    needsResync = true
+                    self.needsResync = true
+                case .partial:
+                    controllerLog.notice("the conceal after a peek of \(peek.window) was partially unconfirmed")
+                    self.needsResync = true
                 }
-                logPeek(peek, outcome, ended: ended, concealed: result)
+                self.logPeek(peek, outcome, ended: ended, concealed: result)
             }
         }
         // A deselected tab's goes to the tab selected in its place (peekTabReplaced).
@@ -231,7 +236,7 @@ extension Controller {
             .compactMap { name, time in time.map { "\(name) \($0)" } }
         let back = switch concealed {
         case nil: ""
-        case .failed?: "; the conceal failed"
+        case .partial?: "; the conceal was partially unconfirmed"
         case .revealedOnly?: "; not concealed again, as no guardian is ready"
         case .confirmed?: String(format: "; concealed again in %.3f ms", (ContinuousClock.now - ended).milliseconds)
         }

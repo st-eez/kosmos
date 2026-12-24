@@ -41,6 +41,7 @@
 //                                   destroys the Space.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosRecovery
 import KosmosSkyLight
 
@@ -170,18 +171,14 @@ func surviveKill() -> Never {
     guard ready.fileHandleForReading.readData(ofLength: 1) == Data("R".utf8) else { print("guardian not ready"); exit(1) }
     print("guardian \(guardian.processIdentifier) ready, process group \(getpgid(guardian.processIdentifier)) (mine \(getpgrp()))")
 
-    // The record names the Space before any window enters it, and the window before its first hide.
-    var record = RecoveryRecord(windowServer: ProcessIdentity.windowServer()!, manager: .current)
-    let space = kosmos_holding_create()
-    record.spaces = [space]
-    let original = SkyLight.spaces(of: window)?.first ?? 0
-    record.windows = [.init(id: window, owner: ProcessIdentity.of(panel.pid)!, originalSpace: original)]
+    // The record names the app before hiding it.
+    let owner = ProcessIdentity.of(panel.pid)!
+    let record = RecoveryRecord(windowServer: ProcessIdentity.windowServer()!, hiddenApps: [owner])
     file.publish(record)
 
-    var ids = [window]
-    kosmos_add_windows(space, &ids, 1, false)
-    _ = kosmos_barrier(space)
-    print("panel concealed in Space \(space): \(inSpace(window, space)); killing myself")
+    _ = NSRunningApplication(processIdentifier: panel.pid)?.hide()
+    usleep(100_000)
+    print("panel \(panel.pid) concealed (isHidden=\(NSRunningApplication(processIdentifier: panel.pid)?.isHidden == true)); killing myself")
     withExtendedLifetime(lock) {}
     kill(getpid(), SIGKILL)
     exit(1)
@@ -249,29 +246,15 @@ func surviveKill() -> Never {
 
 @MainActor func holding() {
     guard let record = RecordFile.peek(KosmosFiles.record) else { return print("no recovery record") }
-    let recorded = Set(record.windows.map(\.id)), apps = Set(record.windows.map(\.owner))
-    print("record: Spaces \(record.spaces), \(record.windows.count) windows of pids \(Set(apps.map(\.pid)).sorted())")
-    for space in record.spaces {
-        guard let members = SkyLight.windows(in: space) else {
-            print("Space \(space): no list, so gone or unread")
-            continue
-        }
-        print("Space \(space): \(members.count) members")
-        let rows = Dictionary((SkyLight.rows(members) ?? []).map { ($0.id, $0) }) { first, _ in first }
-        for id in members.sorted() {
-            guard let row = rows[id] else {
-                print("  \(id): no row, recorded \(recorded.contains(id))")
-                continue
-            }
-            // A command line tool, as borders, has no NSRunningApplication.
-            var name = [CChar](repeating: 0, count: 256)
-            let app = NSRunningApplication(processIdentifier: row.pid)?.localizedName
-                ?? (proc_name(row.pid, &name, UInt32(name.count)) > 0 ? name.withUnsafeBufferPointer { String(cString: $0.baseAddress!) } : "?")
-            let spaces = SkyLight.spaces(of: id).map { "\($0)" } ?? "unread"
-            let ownsRecorded = ProcessIdentity.of(row.pid).map { apps.contains($0) }.map { "\($0)" } ?? "unread"
-            print("  \(id): pid \(row.pid) \(app), parent \(row.parent), level \(row.level), Spaces \(spaces), "
-                  + "recorded \(recorded.contains(id)), owner owns a recorded window \(ownsRecorded)")
-        }
+    print("record v\(RecoveryRecord.version): \(record.hiddenApps.count) hidden apps \(record.hiddenApps.map(\.pid).sorted()), "
+          + "\(record.minimizedWindows.count) minimized windows \(record.minimizedWindows.map(\.id).sorted())")
+    for app in record.hiddenApps {
+        let running = NSRunningApplication(processIdentifier: app.pid)
+        print("  hidden app pid \(app.pid) \(running?.localizedName ?? "?") isHidden=\(running?.isHidden ?? false)")
+    }
+    for win in record.minimizedWindows {
+        let running = NSRunningApplication(processIdentifier: win.owner.pid)
+        print("  minimized window \(win.id) of pid \(win.owner.pid) \(running?.localizedName ?? "?")")
     }
 }
 

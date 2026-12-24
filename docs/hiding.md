@@ -1,5 +1,53 @@
 # Hiding and recovery
 
+## macOS 27.3+ Hybrid Hiding Backend
+
+macOS 27.3 (`WindowManager.app`) disabled all `SLSBridged*Operation` calls for unentitled
+processes (`bridgedOperationsDisabled`). Kosmos conceals hidden workspaces using public
+macOS APIs only, planned deterministically by `ConcealLedger` in `KosmosCore`:
+
+- **Whole-app hiding (`NSRunningApplication.hide()` / `.unhide()`):** Used when an app has
+  managed windows on hidden workspaces, no managed windows wanted visible, no native
+  fullscreen window, no dragged window, and no unmanaged visible Accessibility window on
+  screen. Stops the app from drawing at 0 FPS with no corner parking.
+- **Split-app minimization (`kAXMinimizedAttribute`):** Used when an app has windows on both
+  shown and hidden workspaces (or has a fullscreen, lifted, or unmanaged visible AX window
+  blocking whole-app hide). Only the hidden workspaces' windows are minimized; visible
+  windows stay on screen.
+- **Zero-flash `hidden -> split` transitions:** Pre-implementation probes on macOS 27.3.1
+  confirmed `kAXMinimizedAttribute = true` succeeds while `app.isHidden == true` (10 to
+  65 ms on Spotify and Teams) and survives `app.unhide()` intact (`AXMinimized == true`,
+  `orderedIn == false`). `Hiding` minimizes still-hidden windows before calling
+  `app.unhide()`.
+- **Reveal -> Focus -> Conceal ordering:** On every workspace switch, `Hiding` reveals
+  incoming apps and split windows first, waits for `FocusQueue` to activate the incoming
+  window (or `EmptyWorkspaceWindow`), and then hides outgoing apps and minimizes outgoing
+  split windows. This avoids macOS activating a random third app when hiding the frontmost
+  app.
+- **AX frame writes while concealed:** Probes on macOS 27.3.1 confirmed `kAXPositionAttribute`
+  and `kAXSizeAttribute` writes land while `app.isHidden == true` and while
+  `kAXMinimizedAttribute == true`, so `BatchOrder` continues to write frames before reveal.
+- **Notification and order-change ownership:** `Hiding` owns its state on `@MainActor` and
+  distinguishes Kosmos-initiated hides, unhides, minimizes, unminimizes, and order changes
+  from user Cmd-H, Cmd-M, Cmd-Tab, Dock clicks, and native tab switches. User Cmd-Tab or
+  Dock clicks on Kosmos-concealed targets switch to that window's workspace; unprompted
+  background self-unhides are re-concealed and focus is reasserted.
+- **Recovery record v2 (`KosmosRecovery`):** Stores `windowServer`, `hiddenApps`
+  (`ProcessIdentity`), and `minimizedWindows` (`WindowID` + `ProcessIdentity`). Published
+  before any hide or minimize call. `kosmos-guardian` (which inherits Accessibility trust
+  via `posix_spawn` and retains `AXIsProcessTrusted() == true` even after reparenting to
+  PID 1 on parent crash) unhides all recorded apps and clears `kAXMinimizedAttribute` on
+  live recorded split windows. `kosmos handover` adopts live concealed apps and minimized
+  windows without unhiding them.
+- **Slide animations and bridged Spaces:** Slide animations are unavailable on macOS 27.3+
+  (noted in the status menu when `animations = true`). All legacy `SLSBridged*Operation`
+  helpers live strictly in probe-only `CKosmosSweep`, and `bin/lint` (`kosmos/no-bridged-spaces`)
+  bans bridged Space symbols in all production targets.
+
+---
+
+## Earlier Holding Space Notes (Pre-27.3 Reference)
+
 - Create the holding Space once per session, and record its id in the durable record
   before the first window enters it.
 - Every concealed window keeps its ordinary Space membership and gains holding

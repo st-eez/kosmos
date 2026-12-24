@@ -230,6 +230,43 @@ actor AppWorker {
     /// A frame write, and whether it moves the window to another display (docs/geometry.md).
     typealias FrameEntry = (write: FrameWrite, target: CGRect, movesDisplay: Bool)
 
+    /// Sets `kAXMinimizedAttribute` on each window in `ids` on this app's AX thread and confirms
+    /// all of them against one shared deadline, returning the confirmed window ids.
+    func setMinimized(_ ids: [WindowID], minimized: Bool) -> Set<WindowID> {
+        guard started, !shuttingDown, !backoff.backedOff, !ids.isEmpty else { return [] }
+        if ids.contains(where: { elements[$0] == nil }) { _ = trackWindows() }
+        var confirmed: Set<WindowID> = []
+        var pending: [(id: WindowID, element: AXUIElement)] = []
+        for id in ids {
+            guard !shuttingDown, !backoff.backedOff else { break }
+            guard let element = elements[id] else { continue }
+            if (try? copy(element, kAXMinimizedAttribute)) as? Bool == minimized {
+                confirmed.insert(id)
+                continue
+            }
+            let err = ax {
+                AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString,
+                                             minimized ? kCFBooleanTrue : kCFBooleanFalse)
+            }
+            if err == .success {
+                pending.append((id, element))
+            } else {
+                logFailure(err, kAXMinimizedAttribute)
+            }
+        }
+        let deadline = ContinuousClock.now + .milliseconds(600)
+        while !pending.isEmpty && !shuttingDown && !backoff.backedOff {
+            pending.removeAll { entry in
+                guard (try? copy(entry.element, kAXMinimizedAttribute)) as? Bool == minimized else { return false }
+                confirmed.insert(entry.id)
+                return true
+            }
+            if pending.isEmpty || ContinuousClock.now >= deadline { break }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        return confirmed
+    }
+
     /// In call order: a Task per batch could run an older batch last and leave a stale frame.
     nonisolated func enqueueFrames(_ writes: [WindowID: FrameEntry]) {
         executor.perform { self.assumeIsolated { $0.setFrames(writes) } }
@@ -300,9 +337,11 @@ actor AppWorker {
     /// after its record keeps the record for the reports its steps cause.
     nonisolated func focusPublicly(_ id: WindowID, readFocus: Bool, isCurrent: @escaping @Sendable () -> Bool,
                                    performing: @escaping @Sendable (ContinuousClock.Instant) -> Void,
-                                   forgetRecord: @escaping @Sendable (ContinuousClock.Instant) -> Void) {
+                                   forgetRecord: @escaping @Sendable (ContinuousClock.Instant) -> Void,
+                                   done: (@Sendable () -> Void)? = nil) {
         executor.perform {
             self.assumeIsolated { worker in
+                defer { done?() }
                 let focused: WindowID?? = readFocus ? worker.focusedWindow() : nil
                 if readFocus, focused == nil { worker.logUnanswered(id) }
                 guard isCurrent(), focusGoesAhead(to: id, appIsFront: readFocus, focused: focused) else { return }

@@ -16,6 +16,8 @@ struct AXFixture {
     var malformedAttributes: Set<String> = []
     var copiedAttributes: [String] = []
     var frameAppliedCount = 0
+    var minimized = false
+    var refuseMinimize = false
 }
 let fixture = Mutex(AXFixture())
 
@@ -37,6 +39,8 @@ func AXUIElementCopyAttributeValue(_ element: AXUIElement, _ attribute: CFString
         value.pointee = malformed ? ("not-a-button" as CFString) : element
     case kAXSubroleAttribute:
         value.pointee = kAXStandardWindowSubrole as CFString
+    case kAXMinimizedAttribute:
+        value.pointee = fixture.withLock { $0.minimized } ? kCFBooleanTrue : kCFBooleanFalse
     case kAXPositionAttribute:
         if malformed { value.pointee = "not-a-point" as CFString; break }
         var origin = fixture.withLock { $0.frame.origin }
@@ -52,6 +56,15 @@ func AXUIElementCopyAttributeValue(_ element: AXUIElement, _ attribute: CFString
 }
 
 func AXUIElementSetAttributeValue(_ element: AXUIElement, _ attribute: CFString, _ value: CFTypeRef) -> AXError {
+    if attribute as String == kAXMinimizedAttribute {
+        let target = (value as? Bool) == true
+        let refused = fixture.withLock { state -> Bool in
+            if state.refuseMinimize { return true }
+            state.minimized = target
+            return false
+        }
+        return refused ? .failure : .success
+    }
     if attribute as String != "AXEnhancedUserInterface" {
         fixture.withLock { state in
             state.frameWriteFlags.append(state.enabled)
@@ -190,5 +203,16 @@ struct Check {
             await w.stop()
         }
         print("PASS malformed Accessibility attribute values are each independently rejected while worker stays functional")
+
+        let minWorker = await worker(AXFixture())
+        let minOK = await minWorker.setMinimized([1], minimized: true)
+        precondition(minOK == [1] && fixture.withLock { $0.minimized == true }, "setMinimized(true) should confirm")
+        let unminOK = await minWorker.setMinimized([1], minimized: false)
+        precondition(unminOK == [1] && fixture.withLock { $0.minimized == false }, "setMinimized(false) should confirm")
+        fixture.withLock { $0.refuseMinimize = true }
+        let refused = await minWorker.setMinimized([1], minimized: true)
+        precondition(refused.isEmpty && fixture.withLock { $0.minimized == false }, "refused setMinimized must not confirm")
+        await minWorker.stop()
+        print("PASS setMinimized confirms minimize/unminimize and reports unconfirmed failures")
     }
 }

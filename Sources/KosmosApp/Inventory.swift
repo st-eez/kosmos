@@ -49,6 +49,11 @@ final class Inventory {
         case styleChange
     }
     var onEvent: (@MainActor (Event) -> Void)?
+    /// True while Kosmos conceals or is concealing `(window, pid)`, preventing departure
+    /// poisoning and false `.closedByApp` parking during Kosmos hides and minimizes.
+    var isKosmosConcealed: ((WindowID, pid_t) -> Bool)?
+    /// Called when a regular app exits so Hiding can drop any concealed state for its pid.
+    var onAppExited: (@MainActor (pid_t) -> Void)?
     /// While locked, no window is admitted or removed, no sweep runs, and order changes wait
     /// for the unlock (docs/inventory.md).
     var sessionLocked = false {
@@ -187,7 +192,11 @@ final class Inventory {
         case .minimized(let id, let minimized):
             inventoryLog.info("\(id) \(minimized ? "minimized" : "restored", privacy: .public)")
             ax[id]?.minimized = minimized
-            if minimized, windows[id]?.orderedIn == true { departures.left(id, at: .now) } else if !minimized { departures.returned(id) }
+            if minimized, windows[id]?.orderedIn == true, isKosmosConcealed?(id, report.pid) != true {
+                departures.left(id, at: .now)
+            } else if !minimized {
+                departures.returned(id)
+            }
             // A minimized window can report another subrole (Activity Monitor says AXDialog),
             // so its role is judged again only once it is back.
             if !minimized, let row = windows[id] { readAX([id], pid: row.pid) }
@@ -277,10 +286,29 @@ final class Inventory {
             .map { DepartureFocus.OtherWindow(orderedIn: $0.orderedIn, minimized: isMinimized($0.id)) }
     }
 
+    func clearDepartures(_ ids: some Sequence<WindowID>) {
+        for id in ids { departures.returned(id) }
+    }
+
+    /// True when `pid` has a visible, non-minimized, non-hidden-tab unmanaged window that
+    /// Accessibility knows about (e.g. a dialog, panel, or Preferences window), which makes
+    /// whole-app `hide()` unsafe. Invisible zero-alpha helper windows without AX entries do not
+    /// block whole-app hide.
+    func hasUnmanagedVisibleAXWindow(of pid: pid_t, excluding hiddenTabs: Set<WindowID>) -> Bool {
+        windows.values.contains { row in
+            row.pid == pid && row.orderedIn && !isManaged(row.id) && !hiddenTabs.contains(row.id)
+                && ax[row.id] != nil && ax[row.id]?.minimized != true
+        }
+    }
+
     private func appHidden(_ pid: pid_t, _ hidden: Bool, at received: ContinuousClock.Instant) {
         inventoryLog.info("\(self.appName(pid), privacy: .public) \(hidden ? "hid" : "unhid", privacy: .public)")
         for (id, row) in windows where row.pid == pid {
-            if !hidden { departures.returned(id) } else if row.orderedIn { departures.left(id, at: .now) }
+            if !hidden {
+                departures.returned(id)
+            } else if row.orderedIn, isKosmosConcealed?(id, pid) != true {
+                departures.left(id, at: .now)
+            }
         }
         if !hidden { readIfUnknown(windows.filter { $0.value.pid == pid }.keys) }
         onEvent?(.appHidden(pid: pid, hidden: hidden, received: received))
@@ -406,7 +434,9 @@ final class Inventory {
         }
         let old = windows.updateValue(row, forKey: row.id)
         if old == nil { scheduleWatch() }
-        departures.ordered(row.id, in: row.orderedIn, was: old?.orderedIn, at: .now)
+        if !(old?.orderedIn == true && !row.orderedIn && isKosmosConcealed?(row.id, row.pid) == true) {
+            departures.ordered(row.id, in: row.orderedIn, was: old?.orderedIn, at: .now)
+        }
         // Before its frame change, which would otherwise count as its tile's.
         if let old, (old.level == 0) != (row.level == 0), isManaged(row.id) {
             onEvent?(.levelChange(window: row.id, raised: row.level != 0))
@@ -466,6 +496,7 @@ final class Inventory {
 
     private func appExited(_ pid: pid_t) {
         for (id, row) in windows where row.pid == pid { remove(id, reason: "app exited") }
+        onAppExited?(pid)
     }
 
     private func ownedByRegularApp(_ row: WindowRow) -> Bool {

@@ -29,6 +29,7 @@
 //                                   and exits rather than ask. A crash leaves the Space, empty.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosCore
 import KosmosSkyLight
 import Synchronization

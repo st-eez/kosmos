@@ -10,6 +10,7 @@
 //                           beside a live session.
 import AppKit
 import CKosmos
+import CKosmosSweep
 import KosmosSkyLight
 
 @MainActor func handover() {

@@ -78,7 +78,7 @@ extension Controller {
     /// and a minimized or fullscreen one returns on its own, not when its app unhides. A
     /// reopened window opens as a new window does (docs/tree.md).
     private func place(_ id: WindowID, pid: pid_t, _ arrival: Arrival) {
-        adoption.admitted(id)
+        adoption.admitted(id, pid: pid)
         let app = inventory.appIdentity(pid)
         let rule = rules.first { $0.matches(appID: app.bundleID, appName: app.name, title: inventory.title(id)) }
         // A window there at launch joins the workspace of the display under it; a later one
@@ -102,12 +102,15 @@ extension Controller {
             : claimed ? agentTarget
             : rule?.workspace ?? agentTarget
         let minimum = inventory.windows[id]?.minimum ?? .zero
-        let reason = ParkReason.atAdmission(fullscreen: inventory.fullscreen.contains(id), minimized: inventory.isMinimized(id),
-                                            appHidden: NSRunningApplication(processIdentifier: pid)?.isHidden == true)
+        let reason = ParkReason.atAdmission(
+            fullscreen: inventory.fullscreen.contains(id),
+            minimized: inventory.isMinimized(id) && !hiding.isWindowMinimized(id),
+            appHidden: NSRunningApplication(processIdentifier: pid)?.isHidden == true && !hiding.isAppConcealed(pid)
+        )
         let placed: Session.Plan? = arrival == .reopened
             ? session.reopen(id, to: workspace, floating: floats, minimum: minimum, parked: reason)
             : session.add(id, to: workspace, at: center, floating: floats, minimum: minimum, parked: reason,
-                          concealed: hiding.isConcealed(id))
+                          concealed: hiding.isConcealed(id, pid: pid))
         guard var plan = placed else { return }
         // Reopened, or out of a tab group, while its app holds it off level 0 (docs/tree.md).
         if inventory.windows[id].map({ $0.level != 0 }) == true, let raised = session.leveled(id, raised: true) {
@@ -145,7 +148,7 @@ extension Controller {
             touch(id)
             (plan, movePointer, action) = (session.follow(id), bringsPointer || followPointer, .none)
         }
-        execute(plan, movePointer: movePointer, floatingCheck: floating, popping: atLaunch ? nil : id)
+        execute(plan, movePointer: movePointer, floatingCheck: floating)
         run(action)
     }
 
@@ -153,7 +156,7 @@ extension Controller {
     /// window, avoided when placing automated windows (docs/displays.md).
     func busyDisplays() -> Set<DisplayID> {
         var busy = fullscreenDisplays
-        for (id, row) in inventory.windows where row.orderedIn && row.level == 0 && !hiding.isConcealed(id) && session.tile(of: id) == nil {
+        for (id, row) in inventory.windows where row.orderedIn && row.level == 0 && !isConcealed(id) && session.tile(of: id) == nil {
             guard let display = session.display(under: row.frame),
                   let monitor = session.monitors.first(where: { $0.id == display })
             else { continue }
@@ -230,7 +233,10 @@ extension Controller {
     /// as only that window's order-out can still pair, and otherwise it reopens now
     /// (docs/tree.md).
     private func orderChanged(_ id: WindowID, pid: pid_t, _ orderedIn: Bool, frame: CGRect, at: ContinuousClock.Instant) {
-        if let change = tabSwitches.ordered(id, in: orderedIn, frame: frame, app: pid, at: at),
+        // Ignore order changes caused by Kosmos's own app-hide or split-window minimize so two
+        // same-app windows sharing a tile frame on different workspaces are never paired as tabs.
+        if !hiding.ownsOrderChange(id, pid: pid, at: at),
+           let change = tabSwitches.ordered(id, in: orderedIn, frame: frame, app: pid, at: at),
            tabSwitched(from: change.old, to: change.new, frame: frame) {
             return
         }
@@ -282,7 +288,8 @@ extension Controller {
         // A deselected tab leaves every Space, and the tab selected lands on its ordinary
         // Space whatever was concealed (kosmos-probe tabs); the plan conceals it afresh.
         peekTabReplaced(old, by: new) {
-            hiding.forget([old, new])
+            hiding.forgetClosed(old)
+            hiding.forgetClosed(new)
             ledger.forget(new)
             intake.tabReplaced(old, with: new, concealing: plan.hide.contains(new))
             execute(plan)
@@ -296,7 +303,8 @@ extension Controller {
     /// Parked, not removed: removing it would lose the place a tab switch gives the next tab,
     /// and the inventory would not admit it again while it stays managed (docs/tree.md).
     private func keptOrderedOut(_ id: WindowID, orderedOut: ContinuousClock.Instant) {
-        guard session.workspace(of: id) != nil, !session.isParked(id) || session.lifted.contains(id) else { return }
+        guard !isConcealedOrConcealing(id),
+              session.workspace(of: id) != nil, !session.isParked(id) || session.lifted.contains(id) else { return }
         if let wait = ClosedAndKept.hold(orderedOut: orderedOut, claimed: tabs.isClaimed(id),
                                          sibling: owner[id].map { inventory.hasOrderedOutWindows($0, besides: id) } ?? false,
                                          spacesChanged: inventory.spacesChangedAt, at: .now) {
@@ -341,8 +349,10 @@ extension Controller {
         }
     }
 
-    /// A window the user drags parks too, where it stood.
+    /// A window the user drags parks too, where it stood. Kosmos's own hides are suppressed.
     private func appHidden(_ pid: pid_t) {
+        guard !hiding.ownsHideEvent(pid) else { return }
+        hiding.clearRecentUnhide(pid)
         let windows = owner.filter { id, app in
             app == pid && session.workspace(of: id) != nil && (!session.isParked(id) || session.lifted.contains(id))
         }.map(\.key)
@@ -351,6 +361,11 @@ extension Controller {
     }
 
     private func appUnhidden(_ pid: pid_t, at received: ContinuousClock.Instant) {
+        guard !hiding.consumeUnhideEvent(pid, at: received) else { return }
+        if hiding.isAppConcealed(pid) {
+            handleExternalUnhideOfConcealedApp(pid, at: received)
+            return
+        }
         func hidden() -> [WindowID] { session.parked(because: .appHidden).filter { owner[$0] == pid } }
         guard !hidden().isEmpty else { return }
         Task {
@@ -376,6 +391,34 @@ extension Controller {
         }
     }
 
+    /// Handles Cmd-Tab, Dock click, or unprompted self-unhide on an app Kosmos was hiding.
+    private func handleExternalUnhideOfConcealedApp(_ pid: pid_t, at received: ContinuousClock.Instant) {
+        hiding.markUserUnhid(pid)
+        let managed = owner.filter { id, app in
+            app == pid && session.workspace(of: id).map { !session.isShown($0) } == true && !session.isParked(id)
+        }.map(\.key)
+        guard !managed.isEmpty else {
+            reconcileHiding()
+            return
+        }
+        Task {
+            let keyed = (await inventory.worker(pid)?.focusedWindow()).flatMap { $0 }
+            guard NSRunningApplication(processIdentifier: pid)?.isHidden != true else { return }
+            let front = kosmos_front_pid() == pid
+            let cause = front ? userCause(of: pid, at: received) : nil
+            let target: WindowID? = if let keyed, managed.contains(keyed) { keyed } else { mostRecent(managed) ?? managed.first }
+            if cause != nil, !reports.isStale(received), let target {
+                controllerLog.notice("\(self.appName(pid), privacy: .public) unhid by user (Cmd-Tab/Dock); following \(target)")
+                touch(target)
+                execute(session.follow(target), movePointer: movesPointer(after: .returned(followed: true)))
+            } else {
+                controllerLog.notice("\(self.appName(pid), privacy: .public) unhid without user input; re-hiding")
+                requestFocus(session.intent)
+                reconcileHiding()
+            }
+        }
+    }
+
     private func handle(_ report: AXReport) {
         switch report.kind {
         case .backgroundFocus(let id):
@@ -383,9 +426,25 @@ extension Controller {
         case .focusedWindowChanged(let id):
             focusedWindowChanged(id, report: report)
         case .minimized(let id, true):
+            guard !hiding.ownsMinimizeEvent(id) else { return }
+            hiding.clearRecentUnminimize(id)
             depart([id], because: .minimized)
         case .minimized(let id, false):
+            guard !hiding.consumeUnminimizeEvent(id, at: report.received) else { return }
             let byUser = owner[id].map { userCause(of: $0, at: report.received) != nil } == true
+            if hiding.isWindowMinimized(id) {
+                hiding.markUserUnminimized(id)
+                if byUser, !reports.isStale(report.received), session.workspace(of: id) != nil, !session.isParked(id) {
+                    controllerLog.notice("window \(id) unminimized by user from Dock; following")
+                    touch(id)
+                    execute(session.follow(id), movePointer: movesPointer(after: .returned(followed: true)))
+                } else {
+                    controllerLog.notice("window \(id) unminimized without user input; re-minimizing")
+                    requestFocus(session.intent)
+                    reconcileHiding()
+                }
+                return
+            }
             switch session.focusOnUnminimize(id, byUser: byUser) {
             case .stays:
                 break
@@ -401,10 +460,9 @@ extension Controller {
             // left concealed on a shown workspace is written every 100 ms while it refuses,
             // until a switch reveals it. Upgrade: writeTileAgain skips concealed windows, and
             // the switch that reveals them (needsResync) writes their tiles.
-            if hiding.isConcealed(id) || session.workspace(of: id).map(session.isShown) != true {
+            if isConcealed(id) || session.workspace(of: id).map(session.isShown) != true {
                 ledger.forgetLargerReadBack(id)
             }
-            slides?.confirmed(id, target: target, readBack: readBack)
             let fit = ledger.confirm(id, target: target, readBack: readBack, at: .now)
             if let retried = retries.removeValue(forKey: id) {
                 let outcome = retried != target ? "superseded by a newer target" : fit == .took ? "landed" : "refused again"
