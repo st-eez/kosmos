@@ -80,9 +80,11 @@ implemented in `Peeks` (`KosmosCore`) and `Controller+Peek.swift`:
     `Hiding.apply` with focus-before-conceal to conceal it again, and writes its rest
     frame back via `PeekFrames` (owed until `sendWrites` hands it over unlocked). If a
     workspace switch now shows the window's workspace, `concealDemands()` wants it
-    visible, so `Hiding.apply` leaves it revealed while the switch waits for the
-    rest-frame write to land. Any newer relayout target for that window waits for the
-    peek to end and replaces `rest`.
+    visible, so `Hiding.apply` leaves it revealed. The switch waits for that batch to
+    finish and for the rest frame to be sent, but does not wait for the write to land
+    because `sendReadyBatches` waits only for concealed windows (ceiling: the window can
+    briefly show at the display edge until its write lands). Any newer relayout target for
+    that window waits for the peek to end and replaces `rest`.
   - **Closed (`.closed`):** does nothing (`conceal: false, rest: nil`).
   - **Deselected tab (`.replaced`):** does not conceal the deselected tab again
     (`conceal: false`); if the peek had moved past `.waiting`, `PeekFrames.replaced`
