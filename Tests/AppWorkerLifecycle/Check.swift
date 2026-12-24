@@ -13,14 +13,20 @@ struct AXFixture {
     var disableDelay: TimeInterval = 0
     var frame = CGRect(x: 0, y: 0, width: 640, height: 480)
     var frameWriteFlags: [Bool?] = []
-    var malformedValues = false
+    var malformedAttributes: Set<String> = []
+    var copiedAttributes: [String] = []
+    var frameAppliedCount = 0
 }
 let fixture = Mutex(AXFixture())
 
 func AXUIElementCopyAttributeValue(_ element: AXUIElement, _ attribute: CFString,
                                    _ value: UnsafeMutablePointer<CFTypeRef?>) -> AXError {
-    let malformed = fixture.withLock { $0.malformedValues }
-    switch attribute as String {
+    let attr = attribute as String
+    let malformed = fixture.withLock { state -> Bool in
+        state.copiedAttributes.append(attr)
+        return state.malformedAttributes.contains(attr)
+    }
+    switch attr {
     case "AXEnhancedUserInterface":
         guard let enabled = fixture.withLock({ $0.enabled }) else { return .attributeUnsupported }
         value.pointee = enabled ? kCFBooleanTrue : kCFBooleanFalse
@@ -102,7 +108,11 @@ struct Check {
 
     static func worker(_ state: AXFixture) async -> AppWorker {
         fixture.withLock { $0 = state }
-        let worker = AppWorker(pid: getpid(), name: "fixture", report: { _ in })
+        let worker = AppWorker(pid: getpid(), name: "fixture", report: { report in
+            if case .frameApplied = report.kind {
+                fixture.withLock { $0.frameAppliedCount += 1 }
+            }
+        })
         let started = await worker.start()
         precondition(started, "fixture worker did not start")
         return worker
@@ -152,14 +162,33 @@ struct Check {
         await inflight.stop()
         print("PASS shutdown waits for an in-flight drain and prevents subsequent suppression")
 
-        let malformed = await worker(AXFixture(malformedValues: true))
-        let focused = await malformed.focusedWindow()
+        let badFocus = await worker(AXFixture(malformedAttributes: [kAXFocusedWindowAttribute]))
+        let focused = await badFocus.focusedWindow()
         precondition(focused == .some(nil), "malformed focused window should return .some(nil)")
-        let infos = await malformed.info([1])
-        precondition(infos[1]?.zoomButtonEnabled == nil, "malformed zoom button should return nil")
-        await write(malformed)
-        try await Task.sleep(for: .milliseconds(100))
-        await malformed.stop()
-        print("PASS malformed Accessibility attribute values are rejected safely without crashing")
+        precondition(fixture.withLock { $0.copiedAttributes.contains(kAXFocusedWindowAttribute) })
+        await badFocus.stop()
+
+        let badZoom = await worker(AXFixture(malformedAttributes: [kAXZoomButtonAttribute]))
+        let infos = await badZoom.info([1])
+        guard let info = infos[1] else { preconditionFailure("window info should exist when zoom button is malformed") }
+        precondition(info.subrole == kAXStandardWindowSubrole)
+        precondition(info.zoomButtonEnabled == nil, "malformed zoom button should return nil")
+        precondition(fixture.withLock { $0.copiedAttributes.contains(kAXZoomButtonAttribute) })
+        await badZoom.stop()
+
+        for attr in [kAXPositionAttribute, kAXSizeAttribute] {
+            let w = await worker(AXFixture(malformedAttributes: [attr]))
+            await write(w)
+            try await eventually {
+                fixture.withLock { $0.copiedAttributes.contains(attr) && $0.changes == [false, true] && $0.enabled == true }
+            }
+            precondition(fixture.withLock { $0.frameAppliedCount == 0 }, "malformed \(attr) read-back must not emit frameApplied")
+            // Worker stays functional once valid replies resume.
+            fixture.withLock { $0.malformedAttributes.removeAll() }
+            await write(w)
+            try await eventually { fixture.withLock { $0.frameAppliedCount == 1 } }
+            await w.stop()
+        }
+        print("PASS malformed Accessibility attribute values are each independently rejected while worker stays functional")
     }
 }

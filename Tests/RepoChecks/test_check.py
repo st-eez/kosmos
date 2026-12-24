@@ -87,13 +87,13 @@ class CheckAndHooksTests(unittest.TestCase):
 
     def test_pre_push_hook_enforces_exact_head_and_clean_tree(self) -> None:
         tmp, root = self.make_git_repo()
-        with tmp:
+        with tmp, tempfile.TemporaryDirectory() as aux_dir:
             hook = root / ".githooks" / "pre-push"
             hook.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(PRE_PUSH_PATH.resolve(), hook)
             hook.chmod(0o755)
-            # Stub bin/check to record invocations and pass.
-            marker = root / ".check-ran"
+            # Stub bin/check to record invocations outside the repo and pass.
+            marker = Path(aux_dir) / "check-ran"
             self.write_stub(root / "bin" / "check", f"echo ok > '{marker}'\nexit 0")
             subprocess.run(["git", "add", ".githooks", "bin/check"], cwd=root, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "hooks"], cwd=root, check=True)
@@ -116,9 +116,20 @@ class CheckAndHooksTests(unittest.TestCase):
             )
             self.assertNotEqual(p2.returncode, 0)
             self.assertFalse(marker.exists())
+            subprocess.run(["git", "checkout", "--", "file.txt"], cwd=root, check=True)
+
+            # 2b. Untracked file is rejected even when status.showUntrackedFiles=no.
+            subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=root, check=True)
+            (root / "sneaky.swift").write_text("let sneaky = 1\n", encoding="utf-8")
+            p2b = subprocess.run(
+                [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(p2b.returncode, 0)
+            self.assertFalse(marker.exists())
+            (root / "sneaky.swift").unlink()
 
             # 3. Clean HEAD push runs bin/check and succeeds.
-            subprocess.run(["git", "checkout", "--", "file.txt"], cwd=root, check=True)
             p3 = subprocess.run(
                 [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
                 text=True, capture_output=True,
@@ -126,11 +137,23 @@ class CheckAndHooksTests(unittest.TestCase):
             self.assertEqual(p3.returncode, 0, p3.stderr)
             self.assertTrue(marker.exists())
 
+            # 3b. Post-check revalidation rejects a tree that became dirty before push completed.
+            self.write_stub(root / "bin" / "check", f"echo late > '{root}/late.txt'\nexit 0")
+            subprocess.run(["git", "add", "bin/check"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "mutating check stub"], cwd=root, check=True)
+            head2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            p3b = subprocess.run(
+                [str(hook)], cwd=root, input=f"refs/heads/main {head2} refs/heads/main 0000\n",
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(p3b.returncode, 0)
+            (root / "late.txt").unlink()
+
             # 4. Deletion-only push succeeds without requiring check.
             marker.unlink()
             zero = "0" * 40
             p4 = subprocess.run(
-                [str(hook)], cwd=root, input=f"(delete) {zero} refs/heads/old {head}\n",
+                [str(hook)], cwd=root, input=f"(delete) {zero} refs/heads/old {head2}\n",
                 text=True, capture_output=True,
             )
             self.assertEqual(p4.returncode, 0, p4.stderr)

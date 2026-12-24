@@ -20,10 +20,24 @@ if [ "$has_push" -eq 0 ]; then
   exit 0
 fi
 
-if [ -n "$(git status --porcelain)" ]; then
-  echo "pre-push: refusing push with uncommitted or untracked changes in the working tree." >&2
-  echo "Commit or clean local changes so bin/check verifies the exact pushed commit." >&2
+check_clean() {
+  if ! status_out=$(git status --porcelain --untracked-files=all); then
+    echo "pre-push: git status failed; refusing push." >&2
+    exit 1
+  fi
+  if [ -n "$status_out" ]; then
+    echo "pre-push: refusing push with uncommitted or untracked changes in the working tree." >&2
+    echo "Commit or clean local changes so bin/check verifies the exact pushed commit." >&2
+    exit 1
+  fi
+}
+
+check_clean
+bin/check
+
+after_head=$(git rev-parse HEAD)
+if [ "$after_head" != "$head_oid" ]; then
+  echo "pre-push: HEAD changed during bin/check ($head_oid -> $after_head); refusing push." >&2
   exit 1
 fi
-
-exec bin/check
+check_clean

@@ -48,6 +48,7 @@ class RepoLintTests(unittest.TestCase):
             "Sources/KosmosCore/Bad1.swift": "@preconcurrency import AppKit\n",
             "Sources/KosmosCore/Bad2.swift": "import struct Foundation.Date\n",
             "Sources/KosmosCore/Bad3.swift": "internal import KosmosSkyLight\n",
+            "Sources/KosmosCore/Bad4.swift": "import `Foundation`\n",
             "Sources/KosmosCore/Good.swift": (
                 "import CoreGraphics\n"
                 "// import AppKit\n"
@@ -57,7 +58,7 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 3)
+            self.assertEqual(len(findings), 4, findings)
             self.assertTrue(all("kosmos/core-layer" in f for f in findings))
 
     def test_ipc_rejects_qualified_foundation_and_accepts_darwin(self) -> None:
@@ -67,7 +68,7 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 1)
+            self.assertEqual(len(findings), 1, findings)
             self.assertIn("kosmos/ipc-no-foundation", findings[0])
 
     def test_private_api_boundary_restricts_sweep_with_modifiers(self) -> None:
@@ -77,42 +78,50 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 1)
+            self.assertEqual(len(findings), 1, findings)
             self.assertIn("kosmos/private-api-boundary", findings[0])
 
-    def test_hiding_owner_multiline_and_string_safety(self) -> None:
+    def test_hiding_owner_multiline_regex_and_string_safety(self) -> None:
         tmp, root, files, owned = self.make_repo({
             "Sources/KosmosApp/Controller.swift": (
-                'let example = "app.hide()"\n'
-                'let raw = #"app.unhide()"#\n'
-                'let ml = """\napp.hide()\n"""\n'
-                "/* nested /* app.hide() */ comment */\n"
-                "let real = app.hide()\n"
+                "func f() {\n"
+                '    let example = "app.hide()"\n'
+                '    let raw = #"app.unhide()"#\n'
+                '    let ml = """\napp.hide()\n"""\n'
+                "    let regexOnly = #/app.hide()/#\n"
+                '    let quoteRegex = #/"/#\n'
+                "    /* nested /* app.hide() */ comment */\n"
+                "    _ = app.hide()\n"
+                "}\n"
             ),
             "Sources/KosmosApp/Multiline.swift": (
-                "AXUIElementSetAttributeValue(\n"
-                "    element,\n"
-                "    kAXMinimizedAttribute as CFString,\n"
-                "    kCFBooleanTrue\n"
-                ")\n"
+                "func g() {\n"
+                "    AXUIElementSetAttributeValue(\n"
+                "        element,\n"
+                "        kAXMinimizedAttribute as CFString,\n"
+                "        kCFBooleanTrue\n"
+                "    )\n"
+                "}\n"
             ),
-            "Sources/KosmosApp/Interp.swift": 'let msg = "\\(app.hide())"\n',
-            "Sources/KosmosApp/Hiding.swift": "let _ = app.hide()\n",
+            "Sources/KosmosApp/Interp.swift": 'func h() { _ = "\\(app.unhide())" }\n',
+            "Sources/KosmosApp/Hiding.swift": "func ok1() { _ = app.hide() }\n",
             "Sources/KosmosApp/AppWorker.swift": (
-                "AXUIElementSetAttributeValue(\n"
-                "    el, kAXMinimizedAttribute as CFString, kCFBooleanTrue\n"
-                ")\n"
+                "func ok2() {\n"
+                "    AXUIElementSetAttributeValue(\n"
+                "        el, kAXMinimizedAttribute as CFString, kCFBooleanTrue\n"
+                "    )\n"
+                "}\n"
             ),
-            "Sources/kosmos-probe/Probe.swift": "let _ = app.hide()\n",
+            "Sources/kosmos-probe/Probe.swift": "func ok3() { _ = app.hide() }\n",
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 3)
+            self.assertEqual(len(findings), 3, findings)
             self.assertTrue(all("kosmos/hiding-owner" in f for f in findings))
             joined = "\n".join(findings)
-            self.assertIn("Controller.swift:7", joined)
-            self.assertIn("Multiline.swift:1", joined)
-            self.assertIn("Interp.swift:1", joined)
+            self.assertIn("Controller.swift", joined)
+            self.assertIn("Multiline.swift", joined)
+            self.assertIn("Interp.swift", joined)
 
     def test_source_inventory_uses_exact_swiftpm_sources_and_script_inputs(self) -> None:
         real_owned = LINT.declared_package_files(ROOT)
@@ -133,7 +142,7 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, real_owned)
-            self.assertEqual(len(findings), 5)
+            self.assertEqual(len(findings), 5, findings)
             self.assertTrue(all("kosmos/source-inventory" in f for f in findings))
 
     def test_suppression_rejects_disable_comments(self) -> None:
@@ -144,19 +153,21 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 2)
+            self.assertEqual(len(findings), 2, findings)
             self.assertTrue(all("kosmos/suppression" in f for f in findings))
 
-    def test_unchecked_sendable_allowlist(self) -> None:
+    def test_unchecked_sendable_allowlist_and_qualified_form(self) -> None:
         tmp, root, files, owned = self.make_repo({
             "Sources/KosmosApp/NewBox.swift": "final class Box: @unchecked Sendable {}\n",
+            "Sources/KosmosApp/QualifiedBox.swift": "final class QBox: @unchecked Swift.Sendable {}\n",
+            "Sources/KosmosApp/ExtBox.swift": "struct S {}\nextension S: @unchecked Swift.Sendable {}\n",
             "Sources/KosmosApp/Hiding.swift": "final class HidingStore: @unchecked Sendable {}\n",
             "Sources/KosmosApp/CommentOnly.swift": "// @unchecked Sendable\n",
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 1)
-            self.assertIn("kosmos/unchecked-sendable", findings[0])
+            self.assertEqual(len(findings), 3, findings)
+            self.assertTrue(all("kosmos/unchecked-sendable" in f for f in findings))
 
     def test_max_lines_rejects_oversized_prod_file(self) -> None:
         tmp, root, files, owned = self.make_repo({
@@ -165,7 +176,7 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 1)
+            self.assertEqual(len(findings), 1, findings)
             self.assertIn("kosmos/max-lines", findings[0])
 
     def test_doc_links_rejects_broken_and_accepts_valid(self) -> None:
@@ -175,7 +186,7 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 1)
+            self.assertEqual(len(findings), 1, findings)
             self.assertIn("kosmos/doc-links", findings[0])
             self.assertIn("nope.md", findings[0])
 
@@ -186,7 +197,7 @@ class RepoLintTests(unittest.TestCase):
         }, executable={".githooks/pre-push"})
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 1)
+            self.assertEqual(len(findings), 1, findings)
             self.assertIn("kosmos/hook-executable", findings[0])
 
 
