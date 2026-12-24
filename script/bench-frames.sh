@@ -2,7 +2,7 @@
 # Records the built-in display frame by frame while the running Kosmos carries out the actions
 # Steve uses, and measures how each one shows: the latency to the first changed frame, the
 # frames until the screen settles, stalls, jumps and flashes. What each figure means is in
-# docs/geometry.md.
+# docs/benchmarks.md.
 #
 #   script/bench-frames.sh [--slow <ms>] [reps] [window-id]
 #

@@ -47,8 +47,9 @@ pointer gets none of the drag's events.
   Kosmos's drag at once, and the tap takes the rest of the press, which changes nothing.
 - HID's state (`kCGEventSourceStateHIDSystemState`) holds the presses of the mouse and
   trackpad. The combined session state holds those other processes post as well, which
-  would read as presses newer than the drag's, and on Steve's Mac on 2026-09-25 it
-  counted 15019 left downs and 15141 left ups, where HID counted 15059 of each. A drag
+  would read as presses newer than the drag's: measured live (checked 2026-09-25), the
+  combined session state counted 15019 left downs and 15141 left ups, where HID counted
+  15059 of each. A drag
   begun by a press another process posts into the session reads as over at the first
   check. A press HID counted before the tap saw the drag's own counts as the drag's. The
   tap sees that press next and it ends the drag, unless WindowServer turns the tap off

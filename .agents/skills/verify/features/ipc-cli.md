@@ -16,7 +16,7 @@ The `kosmos` CLI communicates with the running Kosmos app over a per-user Unix d
 
 ## Driving it with CLI
 
-Preconditions: `.agents/skills/verify/doctor.sh` exits `0`.
+Preconditions: `.agents/skills/verify/scripts/doctor.sh` exits `0`.
 
 - **Ping:** run `kosmos ping`. Expect exit `0` and stdout `pong`.
 - **Version:** run `kosmos version`. Expect exit `0` and stdout matching `KosmosSource` from `doctor.sh`.

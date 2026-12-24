@@ -14,7 +14,7 @@ Switching workspaces changes which workspace is shown on a display, conceals win
 
 ## Driving it with CLI
 
-Preconditions: `.agents/skills/verify/doctor.sh` exits `0`. Record the starting focused workspace and shown workspaces from `kosmos state` before mutating anything.
+Preconditions: `.agents/skills/verify/scripts/doctor.sh` exits `0`. Record the starting focused workspace and shown workspaces from `kosmos state` before mutating anything.
 
 - **Record baseline:** save `kosmos state > "$KOSMOS_VERIFY_DIR/before.json"`. Pick two empty workspaces on the same display (never move the user's active windows).
 - **Switch workspace:** run `kosmos workspace <empty_ws>`. Confirm `kosmos state` reports `<empty_ws>` as shown and focused, and `log show --last 30s --predicate 'subsystem == "io.github.st-eez.kosmos" AND eventMessage BEGINSWITH "switch to"'` logs `confirmed`.

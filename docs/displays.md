@@ -48,9 +48,9 @@
   gave it and no tile moves, on a hidden workspace and at launch too. Kosmos logs that frame
   and why it floats at admission. A new Finder window on the left panel had come up at the
   tile a third window beside Preview and Ghostty would have had, behind Ghostty's tile,
-  when Kosmos tiled a ruled window before floating it (live log, September 25, 2026).
-- The agent workspace, `agent`, holds agents' windows, out of the user's way (Steve's
-  design of 2026-10-05 and 2026-10-07; `Session+Agent.swift`). Every session has it, after
+  when Kosmos tiled a ruled window before floating it.
+- The agent workspace, `agent`, holds agents' windows, out of the user's way
+  (`Session+Agent.swift`). Every session has it, after
   the profile's workspaces, so no profile lists it, and the config refuses a `workspaces`
   list that does, while a rule can send windows there ([config.md](config.md)). No
   display keeps it:
@@ -96,8 +96,7 @@
     runs only after the claim. For claims that overlap, that set is the one from when the
     first began. Before this rule, a Helium popup, probably Steve's, first seen 32 ms before
     an agent's claim of Helium (an Info line, since aged out) and admitted 46 ms after it,
-    went to the agent workspace, and `kosmos open` reported it as the window it opened
-    (2026-10-22).
+    went to the agent workspace, and `kosmos open` reported it as the window it opened.
 - Commands use AeroSpace's names.
   - `workspace <name>`, for a workspace another display shows, moves the focus to that
     display with no conceal or reveal. A hidden workspace is shown on its display, which
@@ -143,13 +142,13 @@
       40b2b44d) takes, for left and right, every display that shares some of the current
       display's height, and for up and down every display that shares none of it, and
       steps one place along its monitor order, left to right. Kosmos did the same,
-      ordering a column top to bottom, until September 28, 2026, when at the office, with
+      ordering a column top to bottom, which failed at the office when, with
       the ultrawide at the origin, the ASUS VA24E right of it and the built-in display below
       the ultrawide from x 439, up from the built-in display reached the ASUS. AeroSpace's
       order reaches the ultrawide there, and down from the built-in display it reaches the
       ASUS.
-    - On September 28, 2026 these directions changed in the arrangements of Steve's
-      profiles, the office with the ultrawide at (0, 0, 2560, 1080), the built-in display
+    - The spatial direction rule changed these directions in Steve's profiles,
+      the office with the ultrawide at (0, 0, 2560, 1080), the built-in display
       at (439, 1080, 1728, 1117) and the ASUS VA24E at (2560, 0, 1920, 1080), and home with
       the left panel at (-1920, 0, 1920, 1080), the main panel at (0, 0, 1920, 1080) and
       the built-in display at (0, 1080, 1728, 1117). Every other direction, with or without
@@ -208,7 +207,7 @@
   glide use the notification, and the AeroSpace fork keeps its monitor snapshot until it
   (commit 1d8c379b).
 - A burst of changes gets one response, 0.5 s after the last, as a wake does ([inventory.md](inventory.md)).
-  No measurement chose the 0.5 s. The live log of September 24 to 26, 2026 had 64
+  No measurement chose the 0.5 s. A three-day live log sample (checked 2026-09-26) had 64
   notifications. Of the 39 gaps under 5 s between one and the next, 10 were under 0.5 s
   and coalesced, and 29 were 533 to 4,918 ms, so each of those notifications got a
   response of its own, with the resync below. Each notification logs the gap since the
@@ -247,7 +246,7 @@
   sends a new window to a workspace another display shows, and a display change. Kosmos
   reads the windows' frames from WindowServer when it checks. A window whose center is on
   no display comes inside its own workspace's display, keeping its size, as AeroSpace takes
-  the nearest monitor. On 2026-10-05 Calculator, killed while a `kosmos peek` held it past
+  the nearest monitor. Calculator, killed while a `kosmos peek` held it past
   the built-in display's right edge, restored that frame at its next launch, one column on
   screen, and the old rule left it there. A concealed window's row gives the frame it has, as a shown window's
   does ([hiding.md](hiding.md)), so one still concealed on a shown workspace, as while its
@@ -273,7 +272,7 @@
   window's frame again and is no drag either.
 - A tiled window the user drags by its title bar is placed where it is dropped, as
   Hyprland's dwindle layout places it (Hyprland 0.56.2, `DwindleAlgorithm::addTarget` and
-  `DragController.cpp`; Steve checked the behavior on Omarchy).
+  `DragController.cpp`, matching Omarchy).
   - A change event that finds the key tiled window of a shown workspace moved whole more
     than 10 pt (`TitleBarDrag.dragThreshold`) from where it stood when the left button went
     down lifts the window: it leaves the tree, parked where it stood, and the other windows
@@ -319,8 +318,8 @@
   user's click, source pid 0, pressed and released where the hit test names no window or
   one at or under the desktop icons' level. So a click on a window is left to that window's
   key report, and a click on a bar or a panel (ZenithBar's sits at level -20), a drag out of
-  a window on another display and a click another process posts change nothing. Before this, Steve's alt-` on an empty built-in display showed the agent
-  workspace on the main one (2026-10-07).
+  a window on another display and a click another process posts change nothing. Before this,
+  alt-` on an empty built-in display showed the agent workspace on the main one.
 - Steve's AeroSpace profiles map onto this model, and his config keeps their choices: a
   second office profile, `office-va24e`, takes the ASUS VA24E alone; the laptop profile,
   without `when`, takes the built-in display alone; and displays no profile knows keep

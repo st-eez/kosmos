@@ -40,8 +40,8 @@ that commit. The status menu's first line and `kosmos version` show it, as
 `0.1.0 (main 7d65a13)`. Into `/Applications` the script installs only main with every
 change committed. Anything else is a prototype and needs `--prototype`; the status menu
 then adds "Prototype build, not main", and the script's last lines say so, and say when an
-install replaced a prototype. On 2026-10-07 a branch build of the agent workspace went in
-with nothing to mark it, and another agent's install of main replaced it unnoticed.
+install replaced a prototype. Without that guard, an unmarked branch build could go into
+`/Applications` and be overwritten by a later `main` install unnoticed.
 
 `--app-dir` and `--bin-dir` install somewhere else, for example into a temporary directory
 to try the script, as `script/test-install.sh` does. Outside `/Applications` the script

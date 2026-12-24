@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Times relayouts of stub windows under the running Kosmos, to compare slides with instant
-# moves. What the latencies and CPU times measure is in docs/geometry.md.
+# moves. What the latencies and CPU times measure is in docs/benchmarks.md.
 #
 #   script/bench-relayout.sh <workspace> <reps> [window-id]
 #

@@ -4,7 +4,7 @@
   ([ipc.md](ipc.md)); ZenithBar replaced SketchyBar. The snapshot holds everything a bar
   draws: every workspace with its display, whether it is shown and focused, and its windows'
   ids, app names and positions, with those hidden with their app (Command-H) last and
-  flagged `hidden`, so the bar keeps their icons (Steve, 2026-10-14); the focused window and
+  flagged `hidden`, so the bar keeps their icons; the focused window and
   app; the active profile; and every
   connected display, with CoreGraphics' UUID for it, which ZenithBar matches its screens by,
   numbered as SketchyBar numbers it, from the same WindowServer display list: 1 when it is
@@ -44,11 +44,11 @@
     config has loaded, as while Accessibility is missing, Kosmos answers that no hotkeys are
     registered.
 - **Claude Code's computer use.** It drives the real pointer, keyboard and front app, so
-  Kosmos sees its actions as input. What it does, from Claude Code 2.1.284's bundled code
-  and `computer-use-swift.node`, and the live log of 2026-09-29:
+  Kosmos sees its actions as input. What it does, from Claude Code 2.1.284's bundled code,
+  `computer-use-swift.node`, and live logs (checked 2026-09-29):
   - `open_application` activates the app with no input of the user's, so Kosmos no longer
-    follows its key window into a hidden workspace ([focus.md](focus.md)). Before that, at
-    09:22:14.9 it opened Claude, and Kosmos switched the main panel to workspace 1. A
+    follows its key window into a hidden workspace ([focus.md](focus.md)). Before that,
+    opening Claude switched the main panel to workspace 1. A
     concealed window is hidden with its app or minimized ([hiding.md](hiding.md)),
     so computer use cannot capture or click it while hidden (`kosmos peek` supports
     captures only; pixel clicks require a shown workspace), and
@@ -61,7 +61,7 @@
   - Before each click it moves the pointer to the target, then checks that a granted app
     is front. Its movement focuses nothing ([focus-follows-mouse.md](focus-follows-mouse.md)).
   - Its screenshots leave out the Claude desktop app even when it is granted. Its own
-    capture (`screenshot.captureExcluding`), called on 2026-09-29 with Kosmos running,
+    capture (`screenshot.captureExcluding`), checked 2026-09-29 with Kosmos running,
     showed Spotify, Activity Monitor and Ghostty when granted and left the main panel
     black with Claude granted and on screen. So computer use cannot drive the Claude
     desktop app, Kosmos or not. Its clicks map onto the display of its last screenshot

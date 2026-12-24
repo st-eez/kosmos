@@ -35,12 +35,12 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
 - A movement another process posted focuses nothing: the gate takes it as the place the
   pointer landed, as after Kosmos's own move (below), so the user's next movement into
   another window focuses that window. The tap tells it by the event's source process
-  (`eventSourceUnixProcessID`). At the desk on 2026-09-29, 74 of 74 movements of Steve's
+  (`eventSourceUnixProcessID`). At the desk (checked 2026-09-29), 74 of 74 movements of Steve's
   hand in 45 s carried source pid 0, and a movement posted at the pointer's own place
   carried the poster's pid, from a source of no state and from one of the HID system
   state alike; a key or click whose pid is set to 0 before the post still shows the
   poster's (`kosmos-probe input-source`, branch `rulefollow`). The log names each process
-  whose posted movement it ignores, once. Before this, live on 2026-09-29 at 09:26:22.4,
+  whose posted movement it ignores, once. Before this,
   computer use's click moved the pointer onto Spotify on the left panel, Kosmos focused
   Spotify, and computer use, which checks the front app after its move and before its
   click, refused the click because Spotify was in front. Its click, scroll and
@@ -63,7 +63,7 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
     (`UserInput.keyHolderApartFromFront`). With Raycast, Spotlight (whose process is
     "Siri", an accessory app), Notification Center or Control Center open, the front
     process stayed Ghostty and only the process holding the key window changed
-    (`kosmos-probe key-holder`, 90 s at the desk on 2026-09-24). Focusing a window would
+    (`kosmos-probe key-holder`, 90 s at the desk, checked 2026-09-24). Focusing a window would
     take the key window from such a panel and close it. AutoRaise left the front apps its
     `stayFocusedBundleIds` listed alone. An app that is front with its own window keeps
     hover focus on, even an accessory app's, as Raycast's settings, a menu bar app's
@@ -83,8 +83,8 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
   request's echo. A fullscreen window key on another display leaves this display's
   windows free: the window under the pointer is on screen, so keying it takes no display
   out of a fullscreen Space, and a hover focus passes the fullscreen gate of [focus.md](focus.md)
-  as a command does. Live on 2026-09-24, the pointer entering Moonlight in native
-  fullscreen on the built-in display skipped it as untiled, which this replaced.
+  as a command does. Before this, the pointer entering Moonlight in native
+  fullscreen on the built-in display skipped it as untiled.
 - When the pointer enters the desktop of a display whose shown workspace has no windows,
   that workspace takes the focus as `workspace` gives it: Kosmos keys its empty workspace
   window on that display, with no switch and no pointer move, as Hyprland's
@@ -96,9 +96,9 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
   (`FocusFollowsMouse.isDesktop`), whose level is read from WindowServer only on this
   path. A window Kosmos does not manage over that display keeps the key window: a
   slideshow, a game, the menu bar, or a panel over a native fullscreen window, where the
-  empty workspace's focus would also pass the fullscreen gate as a command. Live on
-  2026-09-24, moving from workspace 1 on the main panel onto the left panel, which showed
-  empty workspace 7, did nothing before this.
+  empty workspace's focus would also pass the fullscreen gate as a command. Before this,
+  moving from workspace 1 on the main panel onto the left panel, which showed
+  empty workspace 7, did nothing.
 - A hover focus counts as a command stamped when the tap saw the movement: reports of the
   user's activations before it are stale, and its request's echo is consumed like any
   other. The spec models it so, and its `hover` and `hover-settles` configs pass, as does
@@ -128,16 +128,16 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
   - Command-Tab, or a launcher's hotkey that activates an app, centers the pointer on the
     window it activates, on a shown workspace or one Kosmos follows it into, on the
     pointer's display too: it names a window, as `focus` does, where a workspace switch
-    names a workspace. Live on 2026-09-24, Opt-Shift-S activated Spotify on workspace 6,
+    names a workspace. Before this, Opt-Shift-S activated Spotify on workspace 6,
     which the left panel then showed in place of empty workspace 7, and the pointer stayed
     on the main panel; and Command-Tab from workspace 7 to Spotify on workspace 6, both on
-    the left panel, left the pointer where it was, before this. Kosmos tells Command-Tab
+    the left panel, left the pointer where it was. Kosmos tells Command-Tab
     from a click when it handles the activation: a key went down within the last second,
     and after the last left or right mouse down and the last pointer movement
     (the input tap's last key down, `OwnInput.lastKey`, and
     `CGEventSource.secondsSinceLastEventType` in the combined session state for the clicks
     and movement, and for keys without the tap). The combined state gives a key's time up
-    to 500 ms late on macOS 27.2.1 ([focus.md](focus.md)): on 2026-11-16 it put the key
+    to 500 ms late on macOS 27.2.1 ([focus.md](focus.md), checked 2026-11-16): it put the key
     behind Steve's Opt-Shift-S 1.2 s back, and the pointer stayed. The tap hears each key
     down as it goes down, a hotkey's at the session location, so each of Opt-D,
     Opt-Shift-S and Opt-D again under one held Option counts. While Secure Input is on, the
@@ -149,10 +149,10 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
     keyboard focus change does, when Kosmos follows it to its rule's hidden workspace
     ([displays.md](displays.md)) or it becomes the focus on a shown workspace, on any
     display. An app can open its first window seconds after the launcher's hotkey, past
-    the second the Command-Tab test allows. Live on 2026-09-25, Chrome launched from
+    the second the Command-Tab test allows. Before this, Chrome launched from
     Raycast on workspace 8 on the built-in display keyed its window 5.2 s after the
     hotkey, Kosmos followed it to workspace 4 on the main panel, and the pointer stayed on
-    the built-in display, before this. Before this change, on the same day, Cmd-N in
+    the built-in display. Likewise, Cmd-N in
     Ghostty on workspace 1 keyed the new window before Kosmos admitted it on the pointer's
     display, the window took the focus and the border, and the pointer stayed over the
     old window, whose next bump would take the focus back.
@@ -180,12 +180,12 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
     Steve's typing in another app passed it whenever an agent's app came front.
   - A click on the Dock picks an app as Command-Tab does, and the pointer goes to the
     window it activates the same way. Left on the Dock, the pointer would focus every
-    window it crossed on the way up. Steve clicked Teams in the Dock on 2026-09-25, and
-    the pointer stayed there. The activation counts as a Dock click when the last left
+    window it crossed on the way up. Before this, clicking Teams in the Dock left
+    the pointer there. The activation counts as a Dock click when the last left
     mouse down came within the last second, after the last key and right mouse down, and
     landed on the Dock's window at the Dock's level (`ActivationInput.bringsPointer`). The
     pointer may have moved since. With autohide on, the Dock's one window spans the whole
-    built-in display at level 20 (`CGWindowListCopyWindowInfo` on 2026-09-25), so its
+    built-in display at level 20 (`CGWindowListCopyWindowInfo`, checked 2026-09-25), so its
     frame says nothing. So as each left mouse down lands, Kosmos asks WindowServer's hit
     test for the window under it (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`),
     and reads that window's row at each activation it handles. A press off every display,
@@ -316,7 +316,7 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
     system UI too (`kosmos-probe float-layer`, at tag `archive/floatprobe`). A covered
     floating window stays in reach of `focus` in a direction ([tree.md](tree.md)), where
     hover cannot reach it.
-    - `kosmos-probe float-raise 5` (branch `floatraise`, October 2, 2026) raised a window
+    - `kosmos-probe float-raise 5` (branch `floatraise`, checked 2026-10-02) raised a window
       of a background child app with AXRaise while Ghostty was front, alone and after each
       of these: clearing WindowServer's record with `SLSSetFrontWindow`, whose handler
       checks no rights; setting the record to the child's window; making a window of the
@@ -326,7 +326,7 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
       child's window raised after it, with or without the record cleared again, went
       directly below Ghostty's too. No call changed the front process, the key focus
       process or any key window, and clearing the record alone moved nothing.
-    - `kosmos-probe float-raise 5 direct` (branch `floatraise`, October 2, 2026, Ghostty
+    - `kosmos-probe float-raise 5 direct` (branch `floatraise`, checked 2026-10-02, Ghostty
       front) skipped AppKit and WindowManager.app: the child sent its window to the back,
       then ordered it front conditionally through its own connection with
       `SLSOrderFrontConditionally` at timestamp 0. The record was Ghostty's frontmost

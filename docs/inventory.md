@@ -9,7 +9,7 @@
     names every window it tracks, candidate or not, so it is empty only before the first
     sweep or while it tracks no window. A new window then reaches the inventory by 1325 as
     it joins a Space. An earlier version of `kosmos-probe policy`, which sent no list or an
-    empty one, got no 811 and got 1325 for its child's window (2026-09-27). Their ids and
+    empty one, got no 811 and got 1325 for its child's window (checked 2026-09-27). Their ids and
     payloads were measured on macOS 27 and are decoded in one place, WindowServerEvent. A
     window event carries the window id first, and a Space membership event a 64 bit Space
     id, then the window id.
@@ -25,8 +25,8 @@
 - The inventory reads each process's activation policy once, since each read is a
   synchronous LaunchServices call, then follows it by key-value observing, and forgets it
   when the process's exit source fires. Read at every window event and at every row of a
-  sweep, the call showed up on the main thread in samples of workspace switches
-  (2026-09-24). The running apps come from NSWorkspace's list at start, since
+  sweep, the call showed up on the main thread in samples of workspace switches.
+  The running apps come from NSWorkspace's list at start, since
   `NSRunningApplication(processIdentifier:)` returned nil for a running app then, and a
   later process is read as it launches or at its first window. A process LaunchServices
   does not know, such as JankyBorders, is not regular. NSWorkspace posts the launch only of
@@ -38,7 +38,7 @@
   a pid's answer stays cached.
 - An app can change its activation policy while it runs. RustDesk's Info.plist sets
   LSUIElement, and its remote desktop process makes itself regular for its window. Kosmos
-  did not manage that window on September 27, 2026. In `kosmos-probe policy` that day, over
+  did not manage that window before KVO was added. In `kosmos-probe policy` (checked 2026-09-27), over
   10 rounds, a child launched as an accessory, from a bundle with LSUIElement set or
   setting the policy itself, then became regular and an accessory again, and in 5 rounds
   regular once more. NSWorkspace posted no launch of it, at its launch or when it became
@@ -85,15 +85,13 @@
     freed ones included. NSKeyValueObservation holds its object weakly, so ending it
     once the app is freed removes nothing. The policyfix merge (6a9a3df) ended each
     observation with `policyWatches.removeValue(forKey: pid)?.observation.invalidate()`,
-    and Swift released the tuple's app before `invalidate` ran. The Kosmos started at
-    11:44 on September 28, 2026 logged 37 instances freed while observed, the first 11
-    ms after it logged that it started and 7 within 80 ms of Outlook's exit at 11:48:16.
-    At 15:58:42, as Phone began to quit, it crashed with EXC_BAD_ACCESS in
-    `objc_msgSend` under AppKit's `runningApplicationNotificationCallback`
-    (Kosmos-2026-09-28-155851.ips). An earlier version of `kosmos-probe policy` crashed
-    so on September 27. `PolicyWatch`, in the KosmosPolicyWatch target so that the probe
-    below runs it too, holds the app and ends the observation in its deinit, which runs
-    before a class releases its properties, so every path that drops a watch ends the
+    and Swift released the tuple's app before `invalidate` ran. Under that bug, Kosmos
+    logged 37 instances freed while observed (the first 11 ms after startup and 7 within
+    80 ms of Outlook's exit) and later crashed with EXC_BAD_ACCESS in `objc_msgSend` under
+    AppKit's `runningApplicationNotificationCallback` as Phone began to quit, matching an
+    earlier crash in `kosmos-probe policy`. `PolicyWatch`, in the KosmosPolicyWatch target
+    so that the probe below runs it too, holds the app and ends the observation in its deinit,
+    which runs before a class releases its properties, so every path that drops a watch ends the
     observation first.
   - `kosmos-probe policy-exits` runs children that launch, change their policy and exit,
     4 at a time, observes each with `PolicyWatch` and ends the observation at the exit
@@ -105,8 +103,8 @@
     change too, and those runs got 4 to 7 observations, against about 248 in a run of
     100 with `PolicyWatch`. So one instance freed while observed can keep Kosmos from
     seeing an app become regular, before anything crashes. Kosmos logged no such throw
-    from 11:44 to 15:59 on September 28, so there the crash was the only sign. With
-    `PolicyWatch`, none of 7 runs logged either or crashed (September 28, 2026). 6 of
+    in the crash run above, so the crash was the only sign. With
+    `PolicyWatch`, none of 7 runs logged either or crashed (checked 2026-09-28). 6 of
     them, debug and release, ran 2500 children in all with an identical copy of the
     class, and 1 ran 300 with the class itself. 1059 of those children exited in the run
     loop turn of a change. The order of a change's notification and the exit does not
@@ -127,7 +125,7 @@
 - Events drive the inventory, with no timer. A 0.1 ms SkyLight sweep runs at launch, on a
   Space change, after an unlock or a wake, as yabai, rift and Amethyst do, and when an app
   becomes regular. A workspace switch posts no Space event, so it starts no sweep
-  (`kosmos-probe events`, 40 switches on 2026-09-24). Sweeps asked for while one runs
+  (`kosmos-probe events`, 40 switches, checked 2026-09-24). Sweeps asked for while one runs
   start one more when it ends, so a burst of Space events ends with a sweep that started
   after the last of them. The Space list omits windows on no Space, such as one created
   but not yet shown, so a sweep reads the tracked windows missing from it directly before
@@ -139,10 +137,10 @@
   so a gap in macOS's notifications shows in the log. The unlock sweep counts none of the
   windows the lock held back: one that arrived while locked, and one destroyed while
   locked or whose app exited then. An event handled after a sweep, for a change its
-  snapshot already had, came late and still counts. Of the 32 windows sweeps counted from
-  September 24 to 26, 2026, 28 had their event within 1 s after the sweep, which Kosmos
-  logged then (live log), so a count most often marks a late event. The 3 s sweep this
-  replaced found and lost none on 2026-09-24, over a day of use and live tests.
+  snapshot already had, came late and still counts. Of 32 windows sweeps counted in a
+  three-day live log sample (checked 2026-09-26), 28 had their event within 1 s after the sweep,
+  which Kosmos logged then, so a count most often marks a late event. The 3 s sweep this
+  replaced found and lost none over a day of use and live tests.
   It counted none of its corrections, which it logged only at debug or info level.
 - A read of window rows or of the window list can fail, as during a Space transition, and
   `SkyLight.rows` and `SkyLight.allWindowIDs` then return nil, so no caller takes the
@@ -152,11 +150,11 @@
   an unlock leaves the windows the lock held back waiting, each until the next sweep, at
   the next Space change or the next app to become regular. Sweeping again after a delay
   would close both. A read of one window that fails leaves it as the inventory has it,
-  ordered in or not. No failed read shows in the live log of September 24 to 26, 2026; the
-  one mass loss, 23 windows at 23:22:08 on September 25, was real closes whose events came
+  ordered in or not. No failed read showed in that three-day live log sample; the
+  one mass loss of 23 windows was real closes whose events came
   3 to 5 ms late.
-- A change of a window's level posts no event of its own. In `kosmos-probe level` on
-  2026-09-24, 60 changes of an invisible or off screen window posted nothing while no
+- A change of a window's level posts no event of its own. In `kosmos-probe level`
+  (checked 2026-09-24), 60 changes of an invisible or off screen window posted nothing while no
   other app's window came or went. In three runs while other apps' windows came and went,
   12 of 18 changes posted 815 as the new level landed, 10 of them 808 too. The inventory
   reads a window's row again on either, and otherwise at the window's next move, resize,
@@ -176,7 +174,7 @@
   transaction. Every switch posts 815 about twice for each watched window, including
   windows it never touched: on the laptop Kosmos's windows got 278 of 815 and 41 of 808 in
   40 switches, and at Steve's desk (three displays, six managed windows) 360 of 815 and 20
-  of 807, 9.5 events a switch, with no Space event (`kosmos-probe events`, 2026-09-24; the
+  of 807, 9.5 events a switch, with no Space event (`kosmos-probe events`, checked 2026-09-24; the
   probe watches every window, so its totals also count JankyBorders' and Wispr Flow's,
   which Kosmos never gets). At the desk each read took about 1.4 ms, against about 0.1 ms
   on the laptop alone, and the reads blocked the main actor for about 13 ms a switch (525
@@ -197,9 +195,9 @@
   (`CGSessionCopyCurrentDictionary`) gives the state at launch, as alt-tab seeds it, and is
   read every 5 s while locked, so a missed unlock cannot stop Kosmos for good. Unlocked,
   the dictionary on this Mac has no `CGSSessionScreenIsLocked` key, and a missing key
-  reads as unlocked. While locked it had the key. From September 24 to 26, 2026 all 128
-  reads while locked had `CGSSessionScreenIsLocked=1`, and none read as an unlock (live
-  log), so the 5 s read does not undo a lock. loginwindow
+  reads as unlocked. While locked it had the key. Across 128 live
+  reads while locked (checked 2026-09-26), all 128 had `CGSSessionScreenIsLocked=1` and none
+  read as an unlock, so the 5 s read does not undo a lock. loginwindow
   coming to the front, which AeroSpace and rift also watch, is no lock signal. It also
   fronts its own dialogs, such as the log out confirmation.
 - While locked, the inventory admits and removes no window and runs no sweep, and Kosmos
@@ -233,17 +231,16 @@
   its app's window list again first, once for all of them, and knows the elements it has
   cached without asking the app, so the list costs one call. Terminal launched hidden
   restored a window that no read answered for and no creation report named while it
-  stayed hidden, so before these reads it was never managed (live log, September 24,
-  2026).
+  stayed hidden, so before these reads it was never managed.
 - An AppKit Open or Save panel standing alone is managed and floats at its own frame
   (`WindowRule.floats`, [config.md](config.md)). Its subrole is AXStandardWindow, and
-  its AXIdentifier names it. Kosmos tiled ChatGPT's Save panel for a download beside
-  ChatGPT's window (live log, September 29, 2026, 12:26:02). System Events, polled every
-  200 ms through three downloads that day, read the panel as title "Save", subrole
+  its AXIdentifier names it. Before this, Kosmos tiled ChatGPT's Save panel for a download
+  beside ChatGPT's window. System Events, polled every
+  200 ms through three downloads (checked 2026-09-29), read the panel as title "Save", subrole
   AXStandardWindow and AXIdentifier `save-panel`, and ChatGPT's main window with an empty
   AXIdentifier.
   - The identifiers are `save-panel` for NSSavePanel and `open-panel` for NSOpenPanel. On
-    macOS 27.0 (26A428), on September 29, 2026, panels made and never shown in a process of
+    macOS 27.0 (26A428, checked 2026-09-29), panels made and never shown in a process of
     their own, which took no focus, answered `accessibilityIdentifier()` with those names,
     in and out of the App Sandbox, where the class stayed NSSavePanel or NSOpenPanel.
     Those two classes override `accessibilityIdentifier`; NSRemoteSavePanel and
@@ -270,11 +267,11 @@
   (`ApplyNSWindowSizeConstraints` in ui/gfx/mac/nswindow_frame_controls.mm). Hyprland,
   which Omarchy runs, floats a window that cannot be resized too, which it reads from equal
   minimum and maximum sizes (`CWindow::suggestsFloat`).
-  - On macOS 27.0 (26A428), on October 2, 2026, windows made and never shown in a process
+  - On macOS 27.0 (26A428, checked 2026-10-02), windows made and never shown in a process
     of their own answered AXEnabled false for the zoom button without the resizable style
     and true with it, for NSWindow and NSPanel alike. A minimum size equal to the maximum
     left it enabled.
-  - AeroSpace's Accessibility dumps (`axDumps/` at 74a1bf17e8, October 1, 2026, from macOS
+  - AeroSpace's Accessibility dumps (`axDumps/` at 74a1bf17e8, checked 2026-10-01, from macOS
     15 to 27 where they name it) hold 54 standard windows at level 0 of regular apps. The
     zoom button is disabled on 6, all dialogs: Calendar's and Mail's settings, Raycast's
     Settings, Ghostty's About, Calculator, and Safari's Google sign in window. Each main
@@ -310,7 +307,7 @@
     worker observes that window's AXTitleChanged. It reads the title as the observation
     starts, since the title can have changed after the window's read, and at each change,
     and reports it; the inventory keeps it, and the controller checks the rules again.
-  - `kosmos-probe window-kinds` read 6 windows of 6 apps on October 2, 2026, in two runs
+  - `kosmos-probe window-kinds` read 6 windows of 6 apps (checked 2026-10-02), in two runs
     (median of 20): 0.018 to 0.082 ms for the title, and 0.025 to 0.131 ms for an
     AXTitleChanged registration with its removal. Each window watched costs a registration,
     its removal and a title read, then a title read and a main actor turn at each change of
@@ -342,10 +339,11 @@
     over another workspace shows up often enough to matter.
 - A known limit. A window on an ordinary Space that no display shows at launch, as one
   behind a native fullscreen Space, is managed only once its Space is shown, since its
-  app's window list names only windows on shown Spaces. On 2026-09-24 Kosmos restarted at
-  23:50:33 while the main panel showed Moonlight's fullscreen Space. The launch sweep found
+  app's window list names only windows on shown Spaces. When Kosmos restarted while the
+  main panel showed Moonlight's fullscreen Space (checked 2026-09-24), the launch sweep
+  found
   the ChatGPT, Helium and Activity Monitor windows on the ordinary Space behind it as
-  candidates, but no read returned their facts. Steve left fullscreen at 23:54:31, and the
+  candidates, but no read returned their facts until leaving fullscreen, when the
   sweep after that Space change managed all three within 0.6 s. yabai's search of an
   app's elements by id, from a remote token, would admit them at launch. It finds only
   windows some process has read from the list before, and a search that finds nothing

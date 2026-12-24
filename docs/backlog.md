@@ -15,11 +15,11 @@ whether they lag too.
 ## Decide what install.sh does with a Kosmos that won't quit
 
 `script/install.sh` waits 10 s after its SIGTERM, then exits with "Kosmos did not quit within
-10 s; nothing was changed" and leaves that Kosmos running. On 2026-10-22 a quit hang (the
-SIGTERM handler, since fixed, [geometry.md](geometry.md)) left Steve's window manager frozen
-twice until an agent killed it. Steve decided on 2026-10-22 to leave the script as it is,
-since the hang is fixed; this item comes back if a quit hangs again. The option he passed
-on: kill it after the 10 s. The guardian, or the next Kosmos within 5 s, keeps the hidden
+10 s; nothing was changed" and leaves that Kosmos running. A previous quit hang (the
+SIGTERM handler, since fixed, [geometry.md](geometry.md)) left the window manager frozen
+twice until killed. The script stays as it is while the hang stays fixed; this item comes
+back if a quit hangs again. The rejected option: kill it after the 10 s. The guardian, or
+the next Kosmos within 5 s, keeps the hidden
 windows, but launch at login counts the kill as a crash and starts the old build again at
 once, so the script would turn launch at login off first.
 
@@ -36,7 +36,7 @@ both.
 
 Kosmos retries a write that reads back larger than the tile, but takes one that reads back
 smaller, and leaves a tiled window an app shrinks with no write of Kosmos's in flight
-([geometry.md](geometry.md)). Both left gaps on 2026-10-06:
+([geometry.md](geometry.md)). Both left gaps:
 - Alarm.com's Safari web app shrinks its own window from its tile to 480 wide about 200 ms
   after its "Sign in with Bitwarden" window opens, with the popup tiled or floating and
   with Kosmos never writing to it (`kosmos-probe snapback Alarm.com watch`). The window
@@ -45,7 +45,7 @@ smaller, and leaves a tiled window an app shrinks with no write of Kosmos's in f
   past the 50 ms of size writes (`moved to another display kept 955x1035 of 1900x1035`),
   and showed at half width over the other window's tile. That Helium was stuck since the
   displays changed, and a quit and reopen fixed it; a slow app would leave the same gap.
-The fix, landed on 2026-10-07 (`TileRewrites`, [geometry.md](geometry.md)): a tiled window
+The fix (`TileRewrites`, [geometry.md](geometry.md)): a tiled window
 of a shown workspace that a row shows smaller than its tile on an axis, past the slack,
 with no write in flight and the left button up, gets its tile written again at once, at
 most 3 times a window in 5 s, then a log line. Floating windows
@@ -74,24 +74,23 @@ windows sit on a hidden workspace each of these ways. Each passes when the log s
   stays, and the keys keep going to the app typed in.
 
 Passed so far:
-- Command-Tab: `following window(72287) of Ghostty: a key to Dock 9 ms before it` and five
-  more like it on 2026-10-05.
-- A hotkey of another app, as Raycast's for Spotify: `following window(50323) of Spotify: a
-  key the input tap never saw (a hotkey, or Secure Input) 13 ms before it` on 2026-10-05,
-  by HID's count, which macOS 27.2.1 batches; the session tap replaced it on 2026-11-16.
-- Cmd-H on an app, then Command-Tab back to it: followed (Steve, 2026-10-02).
+- Command-Tab: `following window(72287) of Ghostty: a key to Dock 9 ms before it` (six
+  consecutive live runs).
+- A hotkey of another app, as Raycast's for Spotify: originally matched via HID's key
+  count (which macOS 27.2.1 batches) and now handled by the session tap.
+- Cmd-H on an app, then Command-Tab back to it: followed.
 - `sleep 5; open -a "Microsoft Outlook"` with Outlook on hidden workspace 5: `window(50335)
   of Microsoft Outlook came with no key or click of the user's: its workspace stays hidden
-  and the focus goes back` at 16:02:28 on 2026-10-02, and the keys went back to Ghostty.
+  and the focus goes back`, and keys returned to Ghostty.
 
 ## Follow a Teams meeting window accepted from a call notification
 
-- Steve accepts an incoming Teams call from its notification, and the meeting window opens
-  where he can't see it (2026-09-28). His config sends Teams to workspace 5
+- Accepting an incoming Teams call from its notification opens the meeting window on a
+  hidden workspace where it is not visible. The config sends Teams to workspace 5
   (`app-id = 'com.microsoft.teams2'`, `workspace = '5'`), which the office ASUS usually
-  hides behind 6 or 7. Starting a meeting inside Teams, or joining one from Raycast, works.
+  hides behind 6 or 7. Starting a meeting inside Teams, or joining one from Raycast, works:
   Teams keys the window and Kosmos follows it to 5 ([focus.md](focus.md), the admission
-  follow). The log of a Raycast join at 18:04:39 on 2026-09-28 shows that path.
+  follow).
 - The cause is unconfirmed. The suspects:
   - Teams makes the window without keying it after an accept in its notification, which
     runs in the XPC service `com.microsoft.teams2.notificationcenter` inside
@@ -107,8 +106,8 @@ Passed so far:
   notification service inside Teams' bundle and counts for 10 s. The log's `following`
   line names it; a `came with no key or click of the user's` line means the meeting window
   came later than that.
-- FaceTime goes wrong the other way (Steve, 2026-09-28). An incoming FaceTime call opens
-  FaceTime's window while the call's notification is still showing, before he accepts.
+- FaceTime goes wrong the other way: an incoming FaceTime call opens
+  FaceTime's window while the call's notification is still showing, before acceptance.
   Take a debug log of an incoming FaceTime call alongside the Teams one. A window on a
   hidden workspace no longer takes the display with no input of Steve's before it.
 - Branch `rulefollow` (be88746, e4426e6) follows every window a rule sends to a hidden
@@ -123,7 +122,7 @@ turn no longer pulls focus to them ([integrations.md](integrations.md)). Branch
 `agentfocus` stops its `open_application` from switching to a hidden workspace, which
 leaves computer use unable to drive an app there until the agent runs
 `kosmos workspace N`. What is left is computer use's own design, the focus item above, and
-Steve's choice among these. Both branches are installed since 3cce7a2 (2026-10-02), and
+Steve's choice among these. Both branches are installed since 3cce7a2, and
 nothing has checked them live yet: after a computer use turn that clicks, the log should say `pointer movement posted by pid N
 (claude) focuses nothing` with no `pointer focuses` line at the click, and the `unhid`
 lines at the turn's end should have no `focus of` line for the unhidden apps' windows
@@ -139,7 +138,7 @@ after them.
   window Kosmos concealed.
 - Hotkeys that another process posts, as computer use pressing alt-1, still switch
   workspaces, and should. BetterTouchTool posts Option-Tab for Steve's three-finger swipe,
-  his `alt-tab` binding ([focus.md](focus.md), the sample of 2026-10-02), so a hotkey gate
+  his `alt-tab` binding ([focus.md](focus.md)), so a hotkey gate
   on HID or on the source process would break the swipe. An agent presses Kosmos's keys
   only on purpose.
 - Computer use cannot drive the Claude desktop app at all, since its screenshots always
@@ -147,14 +146,14 @@ after them.
 
 ## Check the agent workspace live
 
-Built on branch `agentws` (2026-10-07, [displays.md](displays.md), [hiding.md](hiding.md)):
+Built on branch `agentws` ([displays.md](displays.md), [hiding.md](hiding.md)):
 alt-` (`workspace agent`) shows it on the focused display, moves it from another display and
 gives that display its workspace back, and goes at a second press; its windows float and are
 concealed with Kosmos's hybrid hiding (`NSRunningApplication.hide()` or
-`kAXMinimizedAttribute`) while hidden; `kosmos open` sends an app's new windows there. Steve
-decided it follows him on 2026-10-07; that its windows float and the second press goes back
-are Claude's choice from his "pop in or out", open to change. The bar shows it only while a
-display shows it, against "left out of the bar", so Zenith marks which display holds it.
+`kAXMinimizedAttribute`) while hidden; `kosmos open` sends an app's new windows there. The
+workspace follows the focused display; floating its windows and toggling back on the second
+press are open to change. The bar shows it only while a display shows it, so Zenith marks
+which display holds it.
 - Settles it: install, bind `alt-backtick = 'workspace agent'`, then with a TextEdit and a
   Chrome for Testing window there, alt-` on each display and back, an agent's
   `kosmos open` of a PDF while Steve works, Cua's capture via `kosmos peek` while hidden,
@@ -166,9 +165,9 @@ display shows it, against "left out of the bar", so Zenith marks which display h
 - The computer-use skill should tell agents to open apps with `kosmos open` and wrap
   captures of hidden agent-workspace windows in `kosmos peek` ([displays.md](displays.md)).
 - A claimed window shows on screen until its admission conceals it: `kosmos open -a TextEdit`
-  on a cold launch, 2026-10-07, listed its two restored windows at 16:33:33.761, admitted
-  them at 34.026, as the launching app answered Accessibility slowly, and concealed them by
-  34.049, about 0.3 s that Steve saw on workspace 8. Concealing a claimed app's window as
+  on a cold launch listed its two restored windows, admitted them 265 ms later as the
+  launching app answered Accessibility slowly, and concealed them 23 ms later, about 0.3 s
+  visible on workspace 8. Concealing a claimed app's window as
   soon as it is a candidate, as `Session.add`'s `concealed` input and the adoption's
   backstop already allow, would leave the inventory's latency alone.
 - A claim goes by app for 10 s, so Steve's own window of that app in those 10 s goes there
@@ -177,12 +176,12 @@ display shows it, against "left out of the bar", so Zenith marks which display h
 - When no window comes, `kosmos open` names the app's window focused last, so a popup of
   Steve's still focused at the 3 s mark is named as where the tab went. Leaving out the
   windows a claim declined would name the wrong window when his own new window takes the
-  tab instead (2026-10-22).
+  tab instead.
 - A claim declines every window the inventory had at its start, ordered out too, so a
   window an app made hidden and shows only in answer to `open` would stay on Steve's
-  workspace. No app is known to do this. On 2026-10-22 nine level-0 windows of regular apps
-  were ordered out and unlisted (Claude, ChatGPT, Teams, Word, Outlook, Spotify). The log
-  line "was there before an agent's claim" shows the first real case.
+  workspace. No app is known to do this. Nine level-0 windows of regular apps
+  (Claude, ChatGPT, Teams, Word, Outlook, Spotify) were ordered out and unlisted
+  (checked 2026-10-22). The log line "was there before an agent's claim" shows the first real case.
 - Costs: Option-` is the grave accent dead key, Secure Input blocks alt-` as it does
   alt-1, and Steve's keys reach agents' apps while he looks at the workspace.
 - `kosmos peek` stays for windows on Steve's own hidden workspaces.
@@ -191,7 +190,7 @@ display shows it, against "left out of the bar", so Zenith marks which display h
 
 A focus in a direction on a display with a Kosmos fullscreen window now sees that window and
 the floating windows there by their centers, never the tiles under it, and leaves the display
-when none lies that way ([tree.md](tree.md)). Tests cover Steve's scenarios of 2026-10-02;
+when none lies that way ([tree.md](tree.md)). Unit tests cover the directional scenarios;
 nothing has run them with Kosmos yet.
 - With a tile in fullscreen on the main panel and a floating window on its right half,
   alt-right focuses the floating window and alt-right again does nothing. alt-left from the
@@ -204,7 +203,7 @@ nothing has run them with Kosmos yet.
 
 A standard window whose zoom button is disabled now floats as a dialog
 ([inventory.md](inventory.md)). No dialog was open when `kosmos-probe window-kinds` read
-Steve's windows on 2026-10-02, so none of his apps' own has been seen.
+the desk windows, so none of the regular apps' dialogs has been seen yet.
 - Open the Settings and About windows of the apps he uses, ChatGPT's and Ghostty's among
   them. Each should float at its own frame, and the log should show `<id> floats as a
   dialog`. `.build/debug/kosmos-probe window-kinds` lists each open window with its buttons
@@ -214,15 +213,14 @@ Steve's windows on 2026-10-02, so none of his apps' own has been seen.
   dialog, Chromium disables the zoom button during the drag, and Chromium's windows need
   their button read again once the drag ends.
 - Open System Settings. It should float by rule.
-- Calculator floated as it opened (Steve, 2026-10-02).
+- Calculator floated as it opened.
 
 ## Check the Secure Input badge live
 
 Kosmos shows a lock badge of its own once a Secure Input hold lasts 0.5 s
-([hotkeys.md](hotkeys.md)). On 2026-10-05 Chrome's NetSuite password field held Secure
-Input four times from 11:03:28, and each time the badge showed on display 2 between
-0.53 and 0.56 s later and went as the hold ended (log), on the display Steve had focused
-(his screenshot). Left to check, with
+([hotkeys.md](hotkeys.md)). Chrome's NetSuite password field held Secure
+Input four times in live use, and each time the badge showed on display 2 between
+0.53 and 0.56 s later on the focused display and went as the hold ended. Left to check, with
 `log stream --predicate 'subsystem == "io.github.st-eez.kosmos"'` running:
 - A brief hold shows nothing. Most of Steve's holds last about 35 ms, so through ordinary
   use, each `secure input on` line followed by `secure input off` within half a second
@@ -235,7 +233,7 @@ Input four times from 11:03:28, and each time the badge showed on display 2 betw
 ## Keep a window a title rule floats from showing tiled first
 
 A title rule applies when the app titles the window, which can come after Kosmos admits
-and tiles it ([config.md](config.md)). On 2026-10-06 Alarm.com's Safari web app opened its
+and tiles it ([config.md](config.md)). Alarm.com's Safari web app opened its
 "Sign in with Bitwarden" window untitled, and Kosmos logged `takes the rule on its title
 'Bitwarden Password Manager'` 530 ms after admission once and 51 ms after it once, so the
 window showed as a third column for up to half a second, then floated. The retitle path
@@ -247,7 +245,7 @@ each of the app's windows.
 ## Place a floating popup where Steve can see it
 
 A floating window stays at the frame its app opens it at. Alarm.com's web app opens its
-Bitwarden window at (0, 0), so on 2026-10-06 it covered Ghostty at the top left of the main
+Bitwarden window at (0, 0), covering Ghostty at the top left of the main
 panel. AeroSpace and Hyprland center a new floating window on its display. Decide whether
 Kosmos centers every new floating window, or only one whose frame its app gave at a display
 corner.
@@ -311,8 +309,8 @@ fixes the shadow, but the border is one window the size of its target plus the r
 would cover the target and computer use would refuse clicks inside it, since computer use
 hit tests window bounds. The fix draws each border as four thin windows outside the
 target's frame and orders them above it. It costs four border windows, each ordered on its
-own, and rounded corners still cover the window by the corner radius. Steve deferred it on
-2026-09-26, as the shadow looks fine to him.
+own, and rounded corners still cover the window by the corner radius. Deferred because the
+shadow looks fine.
 - Done when the focused window's ring has the same shade at its bottom edge as at its top,
   and computer use clicks inside a bordered window land on it.
 
@@ -329,7 +327,7 @@ first refusal.
 
 ## Don't learn a minimum from a window that resizes itself
 
-On 2026-10-06 Ghostty stopped drawing after the displays changed while the Mac was locked
+Ghostty stopped drawing after the displays changed while the Mac was locked
 (`Received purged IOSurface` in its log). Kosmos's retry asked for 2540×1045 and Ghostty
 kept 2240×1060: narrower than asked, so the app was changing size itself, not holding a
 minimum, yet Kosmos recorded the height as the window's minimum
@@ -338,12 +336,12 @@ which a stuck window never is. The fix: in `FrameLedger.confirm`, a retry read b
 on one axis and smaller on the other returns a new `Fit` that records nothing and does not
 retry, and `Controller+Windows.swift` logs it as `<id> resized itself`. The ceiling: an
 app that keeps its aspect ratio also comes back taller and narrower, and would lose its
-learned minimum. Of 4 `minimum for` lines in the 7 days of log to 2026-10-06, this was the
-only one smaller on an axis, so Steve parked it: build it when the log shows another.
+learned minimum. Of 4 `minimum for` lines in a 7-day log sample, this was the
+only one smaller on an axis, so it is parked until the log shows another.
 
 ## Clean up branches
 
-The finished experiments and every branch merged into main were deleted on 2026-09-28.
+The finished experiments and earlier merged branches were deleted.
 `ffm-monitor` and `floatprobe` live on as tags `archive/ffm-monitor` and
 `archive/floatprobe`, which focus-follows-mouse.md cites. These are kept.
 - `tlccloud`, `tlccloud-handover`, `tlccloud-handover2`, `claude/tlc-h01` and

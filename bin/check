@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-USAGE = "usage: bin/check [--force]: build+warnings, tests, worker lifecycle, swiftlint, periphery dead code, and repo rules"
+USAGE = "usage: bin/check [--force]: build+warnings, tests, worker lifecycle, swiftlint, periphery dead code, repo rules, and doc surface"
 
 SWIFT_WARNING_RE = re.compile(r"^/.*:\d+:\d+:\s+warning:\s+", re.MULTILINE)
 
@@ -21,6 +21,7 @@ REQUIRED_TOOLS: tuple[tuple[str, list[str]], ...] = (
     ("swift", ["--version"]),
     ("swiftlint", ["version"]),
     ("periphery", ["version"]),
+    ("steez", ["version"]),
     ("python3", ["--version"]),
     ("git", ["--version"]),
     ("xcrun", ["--show-sdk-path"]),
@@ -141,6 +142,7 @@ def default_stages(root: Path, env: dict[str, str]) -> list[tuple[str, list[str]
         ("swiftlint (prod safety)", ["swiftlint", "lint", "--strict", "--quiet", "--config", ".swiftlint-prod.yml"], False),
         ("dead code (periphery)", ["periphery", "scan", "--index-store-path", index_store], False),
         ("repo rules", ["bin/lint"], False),
+        ("doc surface", ["steez", "surface", "."], False),
         ("repo rule tests", ["python3", "-m", "unittest", "discover", "-s", "Tests/RepoChecks", "-p", "test_*.py"], False),
     ]
 

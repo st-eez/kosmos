@@ -639,7 +639,7 @@ change that removed it:
       for the read was taken for the user's change: Kosmos followed it to workspace 1
       (`split-commands`, depth 54). An app fronted with no window brought forward keys its
       last key window, and after a raise in the background the public path keyed another
-      window than the raised one in 9 of 9 trials ([docs/focus.md](../docs/focus.md)), but
+      window than the raised one in 9 of 9 trials ([docs/focus-paths.md](../docs/focus-paths.md)), but
       no probe has shown which window a key record keys first when the two differ. The
       model keys the last key window first only while it is the app's focused window, and
       docs/focus.md names the ceiling.

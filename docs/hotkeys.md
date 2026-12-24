@@ -43,13 +43,13 @@
   tested, and Space types a character too, yet its Option hotkey fired. By that rule, 34
   of the sample config's 52 bindings stop (alt and alt-shift on letters, digits, equal and
   minus), and the ctrl-alt bindings keep working. The probe cannot test Tab and the
-  arrows while Kosmos runs, because Kosmos holds them. Live on 2026-10-05, Steve's
+  arrows while Kosmos runs, because Kosmos holds them. Live (checked 2026-10-05), Steve's
   alt-arrows kept moving the focus while Chrome's NetSuite password field held Secure
-  Input (from 11:03:28). Tab is still untested, and like Return and Delete it should keep
+  Input. Tab is still untested, and like Return and Delete it should keep
   working.
 - WindowServer sends event 752 when Secure Input turns on and 753 when it turns off,
-  whichever process changes it, and 753 when the last holder exits (measured September 24,
-  2026 with throwaway programs that turned it on and off from other processes). With two
+  whichever process changes it, and 753 when the last holder exits (measured with
+  throwaway programs that turned it on and off from other processes, checked 2026-09-24). With two
   overlapping holders, only the first enable and the last release sent one. AppKit's
   password field turns it on with EnableSecureEventInput, which AppKit imports from
   HIToolbox (`dyld_info -imports`, macOS 27), so a holder that crashes or is killed
@@ -68,10 +68,11 @@
   WindowServer names the frontmost app instead.
 - Steve's menu bar hides itself, so a badge of Kosmos's own
   (`KosmosApp/SecureInputOverlay.swift`) shows a lock on screen once a hold has lasted
-  0.5 s, and goes as soon as Secure Input turns off. On 2026-09-28 Secure Input was held 27
-  times in about four hours, mostly for about 35 ms and at most 8.4 s, so a badge at every
-  hold would flicker. `SecureInputHold` in KosmosCore decides when it shows, and its tests
-  cover a brief hold, a new holder and a hold that follows a brief one.
+  0.5 s, and goes as soon as Secure Input turns off. Measured live (checked 2026-09-28),
+  Secure Input was held 27 times in about four hours, mostly for about 35 ms and at most
+  8.4 s, so a badge at every hold would flicker. `SecureInputHold` in KosmosCore decides
+  when it shows, and its tests cover a brief hold, a new holder and a hold that follows a
+  brief one.
   - It follows Ghostty's Secure Input badge (`macos/Sources/Features/Secure
     Input/SecureInputOverlay.swift`), at its size, 35 pt with 12 pt corners and a grey
     edge: a lock over a purple and blue glow at the edges, blurred, which turns once every

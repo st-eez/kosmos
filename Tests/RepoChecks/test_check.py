@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_PATH = ROOT / "bin" / "check"
 PRE_PUSH_PATH = ROOT / "bin" / ".." / ".githooks" / "pre-push"
-DOCTOR_PATH = ROOT / ".agents" / "skills" / "verify" / "doctor.sh"
+DOCTOR_PATH = ROOT / ".agents" / "skills" / "verify" / "scripts" / "doctor.sh"
 
 
 def load_check():
@@ -362,6 +362,40 @@ class CheckAndHooksTests(unittest.TestCase):
             # Non-zero CLI version exit fails.
             bad_ver = run_doctor('if [ "$1" = "ping" ]; then echo pong; else echo "connection failed"; exit 1; fi', "main ad90487")
             self.assertNotEqual(bad_ver.returncode, 0)
+
+    def test_doc_surface_stage_wired_and_rejects_violations(self) -> None:
+        self.assertIn(("steez", ["version"]), CHECK.REQUIRED_TOOLS)
+        env = isolated_git_env()
+        doc_stages = [s for s in CHECK.default_stages(ROOT, env) if s[0] == "doc surface"]
+        self.assertEqual(len(doc_stages), 1)
+
+        tmp, root = self.make_git_repo()
+        with tmp, tempfile.TemporaryDirectory() as aux_dir:
+            log_file = Path(aux_dir) / "runs.jsonl"
+            req = (("git", ["--version"]), ("steez", ["version"]))
+
+            (root / "AGENTS.md").write_text("# Repo\n\nSee [docs/README.md](docs/README.md).\n", encoding="utf-8")
+            (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            (root / "docs" / "README.md").write_text("# Docs\n\n- [guide.md](guide.md)\n", encoding="utf-8")
+            (root / "docs" / "guide.md").write_text("# Guide\n\nKeep rules concise.\n", encoding="utf-8")
+
+            # Clean doc surface passes.
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=doc_stages, required_tools=req), 0)
+
+            # Dated history line fails.
+            (root / "docs" / "guide.md").write_text("# Guide\n\nOn 2026-10-01 this broke.\n", encoding="utf-8")
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=doc_stages, required_tools=req), 1)
+
+            # Allowed platform check date passes.
+            (root / "docs" / "guide.md").write_text("# Guide\n\nPlatform quirk (checked 2026-10-01).\n", encoding="utf-8")
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=doc_stages, required_tools=req), 0)
+
+            # Unreachable doc fails.
+            (root / "docs" / "orphan.md").write_text("# Orphan\n\nUnlinked.\n", encoding="utf-8")
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=doc_stages, required_tools=req), 1)
+            (root / "docs" / "orphan.md").unlink()
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=doc_stages, required_tools=req), 0)
 
 
 if __name__ == "__main__":

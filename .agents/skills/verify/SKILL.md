@@ -14,7 +14,7 @@ Read [features/README.md](features/README.md) first to pick the feature recipes 
 Kosmos has two safe verification surfaces:
 
 1. **Isolated build and install checks (no effect on the live desktop):**
-   - Run `bin/check` for full compilation, strict warnings, unit tests, worker lifecycle, SwiftLint, Periphery dead-code analysis, and repository rules.
+   - Run `bin/check` for full compilation, strict warnings, unit tests, worker lifecycle, SwiftLint, Periphery dead-code analysis, repository rules, and `steez surface .` doc surface checks.
    - Run `script/test-install.sh` to verify bundling, signing, rollback, uninstall, guardian waits, and handover in a disposable `/tmp/kosmos-install-test.*` directory.
 2. **Live desktop verification (single shared instance):**
    - For read-only CLI checks or verifying the currently installed build, drive `/Applications/Kosmos.app` directly after `doctor.sh` passes.
@@ -26,7 +26,7 @@ Kosmos has two safe verification surfaces:
 Run the read-only doctor helper before driving any feature and after any install or rollback:
 
 ```sh
-.agents/skills/verify/doctor.sh
+.agents/skills/verify/scripts/doctor.sh
 ```
 
 It verifies:
@@ -63,4 +63,4 @@ Save all proof artifacts in a run-specific directory under `${KOSMOS_VERIFY_DIR:
 
 ## Helpers
 
-- `.agents/skills/verify/doctor.sh`: read-only health check of the installed Kosmos app, guardian, CLI, signature, and recent error logs. Run with no arguments; exits `0` when healthy and `1` when unhealthy or mismatched.
+- `.agents/skills/verify/scripts/doctor.sh`: read-only health check of the installed Kosmos app, guardian, CLI, signature, and recent error logs. Run with no arguments; exits `0` when healthy and `1` when unhealthy or mismatched.

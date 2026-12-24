@@ -4,7 +4,7 @@ Read this index before driving Kosmos, then open the matching feature file.
 
 ## Baseline preconditions
 
-- Run `.agents/skills/verify/doctor.sh` and require exit status `0` before driving live features.
+- Run `.agents/skills/verify/scripts/doctor.sh` and require exit status `0` before driving live features.
 - Set `KOSMOS_VERIFY_DIR=/tmp/kosmos-verify-$(date +%Y%m%d-%H%M%S)` and save all proof files there.
 - Never start a second managing Kosmos instance alongside `/Applications/Kosmos.app`.
 - Only install a branch build to `/Applications/Kosmos.app` with `script/install.sh --prototype` after explicit user approval.

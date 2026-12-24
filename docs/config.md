@@ -24,7 +24,7 @@
   so identical monitors, whose vendor, model and numeric serial are the same, should get
   their own serials. Steve's twin VG279QE5A panels share one EDID UUID (dotfiles
   `aerospace/apply-profile.sh`), and CGDisplaySerialNumber, the EDID's numeric serial, is
-  zero on both. At Steve's desk on September 25, 2026, `kosmos-probe displays` read
+  zero on both. At Steve's desk (checked 2026-09-25), `kosmos-probe displays` read
   `T9LMTF156633` and `T9LMTF156643` for them, from framebuffers `dispext0` and `dispext1`,
   and three distinct display UUIDs, so the twins also get their own bar numbers and current
   Spaces. The built-in display's framebuffer has no serial. When CoreDisplay stops naming
@@ -40,7 +40,7 @@
   pop-out is a window of the browser, Google Chrome or Helium: a standard window with its
   zoom button enabled and no AXIdentifier, so neither a rule on `com.bitwarden.desktop`
   nor the dialog check below reaches it. A System Events watch of Chrome's and Helium's
-  windows on October 2, 2026 read every browser window titled "<page> - Google Chrome" or
+  windows (checked 2026-10-02) read every browser window titled "<page> - Google Chrome" or
   "<page> - Helium", and the pop-out alone "Bitwarden". A match by containment, as
   `app-name`'s, would also take a page whose title names Bitwarden. A regular expression,
   as Hyprland's `title:` or AeroSpace's `window-title-regex-substring`, is the upgrade once
@@ -83,7 +83,7 @@
   keeps an app's windows tiled when it does. A dialog its app lets be resized, as System
   Settings, floats only by a rule, as in [sample-config.toml](sample-config.toml).
 - `animations` is off by default (`false`): slide animations were removed when macOS 27.3
-  disabled bridged Space transforms ([geometry.md](geometry.md)). Setting
+  disabled bridged Space transforms ([hiding.md](hiding.md)). Setting
   `animations = true` is accepted for config compatibility and shows a status-menu note
   that slide animations are unavailable.
 - `include` names files in the config's directory, by file name alone, whose top-level

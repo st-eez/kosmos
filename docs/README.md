@@ -23,6 +23,7 @@ prefix.
   `kosmos-probe/PolicyExits.swift`, `kosmos-probe/WindowKinds.swift`.
 - [geometry.md](geometry.md): frame writes and read backs, sizes a window refuses, the
   user's resizes and moves of tiled windows, and Accessibility timeouts and backoff.
+  See also [benchmarks.md](benchmarks.md) for relayout and frame-capture benchmarks.
   Code: `KosmosCore/FrameLedger.swift`, `KosmosCore/TileRewrites.swift`, `KosmosCore/AXBackoff.swift`,
   `KosmosCore/LeftButton.swift`, `KosmosCore/Session.swift`,
   `KosmosApp/AppWorker.swift`, `KosmosApp/Controller.swift`,
@@ -43,9 +44,9 @@ prefix.
   `kosmos-probe/Handover.swift`, `kosmos-probe/MissionControl.swift`, `kosmos-probe/Peek.swift`,
   `kosmos-probe/PeekApps.swift`, `CKosmosSweep/Peek.m`, `KosmosCore/Peek.swift`,
   `KosmosApp/Controller+Peek.swift`, `script/install.sh`, `tla/Handover.tla`.
-- [focus.md](focus.md): the focus intent, how Kosmos classifies key window reports, which
-  reports the user's own input made, the private focus path with its kill switch and
-  public fallback, departures, and the empty workspace's window.
+- [focus.md](focus.md) and [focus-paths.md](focus-paths.md): the focus intent, how Kosmos
+  classifies key window reports, which reports the user's own input made, the private focus
+  path with its kill switch and public fallback, departures, and the empty workspace's window.
   Code: `KosmosApp/FocusQueue.swift`, `KosmosApp/AppWorker.swift`,
   `KosmosApp/FocusKillSwitch.swift`, `KosmosApp/EmptyWorkspaceWindow.swift`,
   `KosmosApp/Apps.swift`, `KosmosApp/Controller.swift`,
@@ -55,8 +56,9 @@ prefix.
   `KosmosCore/FocusRead.swift`, `KosmosCore/FocusMisses.swift`,
   `KosmosCore/Departures.swift`, `KosmosCore/ConcealHistory.swift`,
   `kosmos-probe/Focus.swift`, `kosmos-probe/InputSource.swift`, `tla/Kosmos.tla`.
-- [tree.md](tree.md): the tree's invariants and operations, windows that return from a
-  minimize, a hide or native fullscreen, the layout kept across restarts, and native tabs.
+- [tree.md](tree.md) and [tree-lifecycle.md](tree-lifecycle.md): the tree's invariants and
+  operations, windows that return from a minimize, a hide or native fullscreen, the layout
+  kept across restarts, and native tabs.
   Code: `KosmosCore/Tree.swift`, `KosmosCore/Workspace.swift`,
   `KosmosCore/TreeCommands.swift`, `KosmosCore/Layout.swift`, `KosmosCore/Session.swift`,
   `KosmosCore/Tabs.swift`, `KosmosCore/SavedLayout.swift`, `KosmosApp/LayoutFile.swift`,
@@ -131,3 +133,12 @@ Other docs:
   one Kosmos config.
 - [tla/README.md](../tla/README.md): the TLA+ spec of the workspace switch and focus
   classification, how to run it, its results, and the design changes TLC found.
+
+Historical evidence (pre-macOS 27.3 bridged Spaces and slides, archived):
+
+- [evidence/holding-space.md](evidence/holding-space.md): pre-27.3 bridged holding-Space
+  design, Mission Control probes, and cover/`below` peek measurements.
+- [evidence/slides.md](evidence/slides.md): removed bridged-Space slide animation design
+  and measurements.
+- [evidence/slides-borders.md](evidence/slides-borders.md): removed slide-border design
+  and measurements.
