@@ -13,20 +13,30 @@ struct AXFixture {
     var disableDelay: TimeInterval = 0
     var frame = CGRect(x: 0, y: 0, width: 640, height: 480)
     var frameWriteFlags: [Bool?] = []
+    var malformedValues = false
 }
 let fixture = Mutex(AXFixture())
 
 func AXUIElementCopyAttributeValue(_ element: AXUIElement, _ attribute: CFString,
                                    _ value: UnsafeMutablePointer<CFTypeRef?>) -> AXError {
+    let malformed = fixture.withLock { $0.malformedValues }
     switch attribute as String {
     case "AXEnhancedUserInterface":
         guard let enabled = fixture.withLock({ $0.enabled }) else { return .attributeUnsupported }
         value.pointee = enabled ? kCFBooleanTrue : kCFBooleanFalse
     case kAXWindowsAttribute: value.pointee = [element] as CFArray
+    case kAXFocusedWindowAttribute:
+        value.pointee = malformed ? ("not-an-element" as CFString) : element
+    case kAXZoomButtonAttribute:
+        value.pointee = malformed ? ("not-a-button" as CFString) : element
+    case kAXSubroleAttribute:
+        value.pointee = kAXStandardWindowSubrole as CFString
     case kAXPositionAttribute:
+        if malformed { value.pointee = "not-a-point" as CFString; break }
         var origin = fixture.withLock { $0.frame.origin }
         value.pointee = AXValueCreate(.cgPoint, &origin)
     case kAXSizeAttribute:
+        if malformed { value.pointee = "not-a-size" as CFString; break }
         var size = fixture.withLock { $0.frame.size }
         value.pointee = AXValueCreate(.cgSize, &size)
     case kAXRoleAttribute: value.pointee = kAXApplicationRole as CFString
@@ -141,5 +151,15 @@ struct Check {
         precondition(fixture.withLock { $0.enabled == true && $0.changes == settledChanges })
         await inflight.stop()
         print("PASS shutdown waits for an in-flight drain and prevents subsequent suppression")
+
+        let malformed = await worker(AXFixture(malformedValues: true))
+        let focused = await malformed.focusedWindow()
+        precondition(focused == .some(nil), "malformed focused window should return .some(nil)")
+        let infos = await malformed.info([1])
+        precondition(infos[1]?.zoomButtonEnabled == nil, "malformed zoom button should return nil")
+        await write(malformed)
+        try await Task.sleep(for: .milliseconds(100))
+        await malformed.stop()
+        print("PASS malformed Accessibility attribute values are rejected safely without crashing")
     }
 }

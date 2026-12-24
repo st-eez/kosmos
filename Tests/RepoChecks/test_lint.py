@@ -22,20 +22,14 @@ def load_lint():
 
 LINT = load_lint()
 
-TEST_ALLOWED_DIRS = {
-    "Sources/KosmosCore/",
-    "Sources/KosmosIPC/",
-    "Sources/KosmosApp/",
-    "Sources/kosmos/",
-    "Sources/kosmos-probe/",
-    "Tests/KosmosCoreTests/",
-    "Tests/AppWorkerLifecycle/",
-    "Tests/RepoChecks/",
-}
-
 
 class RepoLintTests(unittest.TestCase):
-    def make_repo(self, files: dict[str, str], executable: set[str] | None = None) -> tuple[tempfile.TemporaryDirectory, Path, list[str]]:
+    def make_repo(
+        self,
+        files: dict[str, str],
+        executable: set[str] | None = None,
+        owned_override: set[str] | None = None,
+    ) -> tuple[tempfile.TemporaryDirectory, Path, list[str], set[str]]:
         tmp = tempfile.TemporaryDirectory()
         root = Path(tmp.name)
         tracked: list[str] = []
@@ -46,118 +40,152 @@ class RepoLintTests(unittest.TestCase):
             if executable and rel in executable:
                 p.chmod(0o755)
             tracked.append(rel)
-        return tmp, root, tracked
+        owned = owned_override if owned_override is not None else set(tracked)
+        return tmp, root, tracked, owned
 
-    def test_core_layer_rejects_appkit_and_accepts_coregraphics(self) -> None:
-        tmp, root, files = self.make_repo({
-            "Sources/KosmosCore/Bad.swift": "import AppKit\n",
-            "Sources/KosmosCore/Good.swift": "import CoreGraphics\n",
+    def test_core_layer_handles_all_swift_import_forms(self) -> None:
+        tmp, root, files, owned = self.make_repo({
+            "Sources/KosmosCore/Bad1.swift": "@preconcurrency import AppKit\n",
+            "Sources/KosmosCore/Bad2.swift": "import struct Foundation.Date\n",
+            "Sources/KosmosCore/Bad3.swift": "internal import KosmosSkyLight\n",
+            "Sources/KosmosCore/Good.swift": (
+                "import CoreGraphics\n"
+                "// import AppKit\n"
+                "/* import Foundation */\n"
+                'let s = "import AppKit"\n'
+            ),
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
-            self.assertEqual(len(findings), 1)
-            self.assertIn("kosmos/core-layer", findings[0])
-            self.assertIn("Bad.swift", findings[0])
+            findings = LINT.check_repo(root, files, owned)
+            self.assertEqual(len(findings), 3)
+            self.assertTrue(all("kosmos/core-layer" in f for f in findings))
 
-    def test_ipc_rejects_foundation_and_accepts_darwin(self) -> None:
-        tmp, root, files = self.make_repo({
-            "Sources/KosmosIPC/Bad.swift": "import Foundation\n",
+    def test_ipc_rejects_qualified_foundation_and_accepts_darwin(self) -> None:
+        tmp, root, files, owned = self.make_repo({
+            "Sources/KosmosIPC/Bad.swift": "import struct Foundation.Date\n",
             "Sources/kosmos/Good.swift": "import Darwin\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1)
             self.assertIn("kosmos/ipc-no-foundation", findings[0])
 
-    def test_private_api_boundary_restricts_sweep_to_probe(self) -> None:
-        tmp, root, files = self.make_repo({
-            "Sources/KosmosApp/Bad.swift": "import CKosmosSweep\n",
+    def test_private_api_boundary_restricts_sweep_with_modifiers(self) -> None:
+        tmp, root, files, owned = self.make_repo({
+            "Sources/KosmosApp/Bad.swift": "internal import CKosmosSweep\n",
             "Sources/kosmos-probe/Good.swift": "import CKosmosSweep\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1)
             self.assertIn("kosmos/private-api-boundary", findings[0])
 
-    def test_hiding_owner_rejects_unowned_hide_and_accepts_owner(self) -> None:
-        tmp, root, files = self.make_repo({
-            "Sources/KosmosApp/Controller.swift": "let _ = app.hide()\n",
+    def test_hiding_owner_multiline_and_string_safety(self) -> None:
+        tmp, root, files, owned = self.make_repo({
+            "Sources/KosmosApp/Controller.swift": (
+                'let example = "app.hide()"\n'
+                'let raw = #"app.unhide()"#\n'
+                'let ml = """\napp.hide()\n"""\n'
+                "/* nested /* app.hide() */ comment */\n"
+                "let real = app.hide()\n"
+            ),
+            "Sources/KosmosApp/Multiline.swift": (
+                "AXUIElementSetAttributeValue(\n"
+                "    element,\n"
+                "    kAXMinimizedAttribute as CFString,\n"
+                "    kCFBooleanTrue\n"
+                ")\n"
+            ),
+            "Sources/KosmosApp/Interp.swift": 'let msg = "\\(app.hide())"\n',
             "Sources/KosmosApp/Hiding.swift": "let _ = app.hide()\n",
-            "Sources/KosmosApp/Other.swift": "AXUIElementSetAttributeValue(el, kAXMinimizedAttribute, kCFBooleanTrue)\n",
-            "Sources/KosmosApp/AppWorker.swift": "AXUIElementSetAttributeValue(el, kAXMinimizedAttribute, kCFBooleanTrue)\n",
+            "Sources/KosmosApp/AppWorker.swift": (
+                "AXUIElementSetAttributeValue(\n"
+                "    el, kAXMinimizedAttribute as CFString, kCFBooleanTrue\n"
+                ")\n"
+            ),
             "Sources/kosmos-probe/Probe.swift": "let _ = app.hide()\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
-            self.assertEqual(len(findings), 2)
+            findings = LINT.check_repo(root, files, owned)
+            self.assertEqual(len(findings), 3)
             self.assertTrue(all("kosmos/hiding-owner" in f for f in findings))
+            joined = "\n".join(findings)
+            self.assertIn("Controller.swift:7", joined)
+            self.assertIn("Multiline.swift:1", joined)
+            self.assertIn("Interp.swift:1", joined)
 
-    def test_source_inventory_uses_real_swiftpm_targets(self) -> None:
-        real_dirs = LINT.declared_package_dirs(ROOT)
-        self.assertIn("Sources/KosmosCore/", real_dirs)
-        self.assertNotIn("Sources/Kosmos/", real_dirs)
-        self.assertNotIn("Tests/KosmosCore/", real_dirs)
+    def test_source_inventory_uses_exact_swiftpm_sources_and_script_inputs(self) -> None:
+        real_owned = LINT.declared_package_files(ROOT)
+        self.assertIn("Sources/KosmosCore/Session.swift", real_owned)
+        self.assertIn("Sources/CKosmos/include/CKosmos.h", real_owned)
+        self.assertIn("Tests/AppWorkerLifecycle/Check.swift", real_owned)
+        self.assertIn("Tests/AppWorkerLifecycle/Shutdown.swift", real_owned)
+        self.assertNotIn("Tests/AppWorkerLifecycle/Unused.swift", real_owned)
+        self.assertNotIn("Tests/RepoChecks/Unused.swift", real_owned)
 
-        tmp, root, files = self.make_repo({
+        tmp, root, files, _ = self.make_repo({
             "Sources/Kosmos/Dead.swift": "let x = 1\n",
             "Tests/KosmosCore/WrongTree.swift": "let y = 2\n",
-            "Sources/OrphanTarget/Dead.swift": "let z = 3\n",
-            "Sources/KosmosCore/Ok.swift": "let ok = 4\n",
+            "Tests/AppWorkerLifecycle/Unused.swift": "let z = 3\n",
+            "Tests/RepoChecks/Unused.swift": "let w = 4\n",
+            "Sources/KosmosCore/UnlistedInTarget.swift": "let u = 5\n",
+            "Sources/KosmosCore/Session.swift": "let ok = 6\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, real_dirs)
-            self.assertEqual(len(findings), 3)
+            findings = LINT.check_repo(root, files, real_owned)
+            self.assertEqual(len(findings), 5)
             self.assertTrue(all("kosmos/source-inventory" in f for f in findings))
 
     def test_suppression_rejects_disable_comments(self) -> None:
-        tmp, root, files = self.make_repo({
+        tmp, root, files, owned = self.make_repo({
             "Sources/KosmosApp/A.swift": "// swiftlint:disable force_cast\n",
             "Sources/KosmosApp/B.swift": "// periphery:ignore\n",
             "Sources/KosmosApp/C.swift": "// ordinary comment\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 2)
             self.assertTrue(all("kosmos/suppression" in f for f in findings))
 
     def test_unchecked_sendable_allowlist(self) -> None:
-        tmp, root, files = self.make_repo({
+        tmp, root, files, owned = self.make_repo({
             "Sources/KosmosApp/NewBox.swift": "final class Box: @unchecked Sendable {}\n",
             "Sources/KosmosApp/Hiding.swift": "final class HidingStore: @unchecked Sendable {}\n",
+            "Sources/KosmosApp/CommentOnly.swift": "// @unchecked Sendable\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1)
             self.assertIn("kosmos/unchecked-sendable", findings[0])
 
     def test_max_lines_rejects_oversized_prod_file(self) -> None:
-        tmp, root, files = self.make_repo({
+        tmp, root, files, owned = self.make_repo({
             "Sources/KosmosApp/Big.swift": "let x = 1\n" * (LINT.MAX_PROD_LINES + 1),
             "Sources/kosmos-probe/BigProbe.swift": "let x = 1\n" * (LINT.MAX_PROD_LINES + 50),
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1)
             self.assertIn("kosmos/max-lines", findings[0])
 
     def test_doc_links_rejects_broken_and_accepts_valid(self) -> None:
-        tmp, root, files = self.make_repo({
+        tmp, root, files, owned = self.make_repo({
             "docs/a.md": "See [b](b.md) and [missing](nope.md) and [web](https://example.com).\n",
             "docs/b.md": "# B\n",
         })
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1)
             self.assertIn("kosmos/doc-links", findings[0])
             self.assertIn("nope.md", findings[0])
 
     def test_hook_executable(self) -> None:
-        tmp, root, files = self.make_repo({
+        tmp, root, files, owned = self.make_repo({
             ".githooks/pre-commit": "#!/bin/sh\n",
             ".githooks/pre-push": "#!/bin/sh\n",
         }, executable={".githooks/pre-push"})
         with tmp:
-            findings = LINT.check_repo(root, files, TEST_ALLOWED_DIRS)
+            findings = LINT.check_repo(root, files, owned)
             self.assertEqual(len(findings), 1)
             self.assertIn("kosmos/hook-executable", findings[0])
 

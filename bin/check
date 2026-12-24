@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +16,17 @@ import time
 USAGE = "usage: bin/check [--force]: build+warnings, tests, worker lifecycle, swiftlint, periphery dead code, and repo rules"
 
 SWIFT_WARNING_RE = re.compile(r"^/.*:\d+:\d+:\s+warning:\s+", re.MULTILINE)
+
+REQUIRED_TOOLS: tuple[tuple[str, list[str]], ...] = (
+    ("swift", ["--version"]),
+    ("swiftlint", ["version"]),
+    ("periphery", ["version"]),
+    ("python3", ["--version"]),
+    ("git", ["--version"]),
+    ("xcrun", ["--show-sdk-path"]),
+)
+
+ENV_KEY_RE = re.compile(r"^(?:DEVELOPER_DIR|SDKROOT|SWIFT.*|SWIFTLINT.*)$")
 
 
 def tree_hash(root: Path) -> str:
@@ -35,8 +48,46 @@ def tree_hash(root: Path) -> str:
     return h.hexdigest()
 
 
-def runs_file() -> Path:
-    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+def toolchain_fingerprint(
+    env: dict[str, str],
+    required_tools: tuple[tuple[str, list[str]], ...] = REQUIRED_TOOLS,
+) -> tuple[str | None, list[str]]:
+    path_val = env.get("PATH", "")
+    missing: list[str] = []
+    parts: list[str] = [platform.system(), platform.machine(), platform.platform()]
+    for tool, args in required_tools:
+        resolved = shutil.which(tool, path=path_val)
+        if not resolved:
+            missing.append(tool)
+            continue
+        try:
+            ver = subprocess.check_output(
+                [resolved, *args],
+                env=env,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=15,
+            ).strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            missing.append(f"{tool} ({exc})")
+            continue
+        file_hash = hashlib.sha256(Path(resolved).read_bytes()).hexdigest() if Path(resolved).is_file() else "-"
+        parts.append(f"{tool}={resolved}:{file_hash}:{ver}")
+    if missing:
+        return None, missing
+    for k in sorted(env):
+        if ENV_KEY_RE.match(k):
+            parts.append(f"env:{k}={env[k]}")
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest(), []
+
+
+def cache_key(tree: str, toolchain: str) -> str:
+    return hashlib.sha256(f"{tree}\0{toolchain}".encode("utf-8")).hexdigest()
+
+
+def runs_file(env: dict[str, str] | None = None) -> Path:
+    src = env if env is not None else os.environ
+    state = Path(src.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
     return state / "kosmos" / "check-runs.jsonl"
 
 
@@ -61,9 +112,9 @@ def record_run(log_path: Path, row: dict) -> None:
         fh.write(json.dumps(row) + "\n")
 
 
-def run_stage(name: str, cmd: list[str], cwd: Path, fail_on_swift_warning: bool = False) -> bool:
+def run_stage(name: str, cmd: list[str], cwd: Path, env: dict[str, str], fail_on_swift_warning: bool = False) -> bool:
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     dt = time.monotonic() - t0
     ok = proc.returncode == 0
     if ok and fail_on_swift_warning and SWIFT_WARNING_RE.search(proc.stdout):
@@ -76,27 +127,12 @@ def run_stage(name: str, cmd: list[str], cwd: Path, fail_on_swift_warning: bool 
     return False
 
 
-def main(argv: list[str]) -> int:
-    if any(a != "--force" for a in argv):
-        print(USAGE, file=sys.stderr)
-        return 2
-    force = "--force" in argv
-    root = Path(__file__).resolve().parent.parent
-    log_path = runs_file()
-    before = tree_hash(root)
-    if not force:
-        hit = last_passed(log_path, before)
-        if hit:
-            print(f"check: this tree already passed bin/check at {hit['time']} in {hit['dir']}, skipping (--force reruns)")
-            return 0
-
+def default_stages(root: Path, env: dict[str, str]) -> list[tuple[str, list[str], bool]]:
     bin_path = Path(
-        subprocess.check_output(["swift", "build", "--show-bin-path"], cwd=root, text=True).strip()
+        subprocess.check_output(["swift", "build", "--show-bin-path"], cwd=root, env=env, text=True).strip()
     )
     index_store = str(bin_path / "index" / "store")
-
-    t0 = time.monotonic()
-    stages: list[tuple[str, list[str], bool]] = [
+    return [
         ("build + strict warnings", ["swift", "build", "--build-tests", "--enable-index-store", "-Xswiftc", "-warnings-as-errors"], True),
         ("unit tests", ["swift", "test", "--skip-build"], False),
         ("worker lifecycle", ["script/check-app-worker.sh"], False),
@@ -107,30 +143,69 @@ def main(argv: list[str]) -> int:
         ("repo rule tests", ["python3", "-m", "unittest", "discover", "-s", "Tests/RepoChecks", "-p", "test_*.py"], False),
     ]
 
+
+def run_check(
+    root: Path,
+    *,
+    force: bool = False,
+    env: dict[str, str] | None = None,
+    log_path: Path | None = None,
+    stages: list[tuple[str, list[str], bool]] | None = None,
+    required_tools: tuple[tuple[str, list[str]], ...] = REQUIRED_TOOLS,
+) -> int:
+    run_env = dict(os.environ if env is None else env)
+    tool_fp, missing = toolchain_fingerprint(run_env, required_tools=required_tools)
+    if missing or tool_fp is None:
+        print(f"check: missing required tool(s): {', '.join(missing)}", file=sys.stderr)
+        return 1
+
+    log = log_path if log_path is not None else runs_file(run_env)
+    before = tree_hash(root)
+    key = cache_key(before, tool_fp)
+    if not force:
+        hit = last_passed(log, key)
+        if hit:
+            print(f"check: this tree already passed bin/check at {hit['time']} in {hit['dir']}, skipping (--force reruns)")
+            return 0
+
+    t0 = time.monotonic()
+    stage_list = stages if stages is not None else default_stages(root, run_env)
+
     ok = True
-    for name, cmd, warn_fail in stages:
-        if not run_stage(name, cmd, root, fail_on_swift_warning=warn_fail):
+    for name, cmd, warn_fail in stage_list:
+        if not run_stage(name, cmd, root, run_env, fail_on_swift_warning=warn_fail):
             ok = False
-            # Stop early only if the build itself failed (downstream stages depend on it).
             if name == "build + strict warnings":
                 break
 
     wall = round(time.monotonic() - t0, 1)
     after = tree_hash(root)
-    result = "failed" if not ok else ("passed" if after == before else "passed-tree-changed")
-    record_run(log_path, {
+    tree_changed = after != before
+    result = "failed" if not ok else ("tree-changed" if tree_changed else "passed")
+    record_run(log, {
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "dir": str(root),
-        "key": before,
+        "key": key,
+        "tree": before,
+        "toolchain": tool_fp,
         "result": result,
         "wall_s": wall,
     })
-    if ok:
-        if result != "passed":
-            print("check: tree changed during the run, so the result was not cached")
-        print(f"check: passed in {wall:.1f}s")
-        return 0
-    return 1
+    if not ok:
+        return 1
+    if tree_changed:
+        print("check: tree changed during the run; rerun bin/check on a stable tree", file=sys.stderr)
+        return 1
+    print(f"check: passed in {wall:.1f}s")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if any(a != "--force" for a in argv):
+        print(USAGE, file=sys.stderr)
+        return 2
+    root = Path(__file__).resolve().parent.parent
+    return run_check(root, force="--force" in argv)
 
 
 if __name__ == "__main__":

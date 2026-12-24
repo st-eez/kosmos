@@ -1,0 +1,189 @@
+"""Behavioral tests for bin/check caching, tree mutation, pre-push hook, and verify doctor."""
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+CHECK_PATH = ROOT / "bin" / "check"
+PRE_PUSH_PATH = ROOT / "bin" / ".." / ".githooks" / "pre-push"
+DOCTOR_PATH = ROOT / ".agents" / "skills" / "verify" / "doctor.sh"
+
+
+def load_check():
+    loader = importlib.machinery.SourceFileLoader("kosmos_check", str(CHECK_PATH))
+    spec = importlib.util.spec_from_loader("kosmos_check", loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+CHECK = load_check()
+
+
+class CheckAndHooksTests(unittest.TestCase):
+    def make_git_repo(self) -> tuple[tempfile.TemporaryDirectory, Path]:
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+        (root / "file.txt").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "file.txt"], cwd=root, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+        return tmp, root
+
+    def write_stub(self, path: Path, body: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        path.chmod(0o755)
+
+    def test_check_cache_hits_and_invalidates_on_tool_change_or_missing_tool(self) -> None:
+        tmp, root = self.make_git_repo()
+        with tmp, tempfile.TemporaryDirectory() as aux_dir:
+            aux = Path(aux_dir)
+            tools_dir = aux / "tools"
+            log_file = aux / "runs.jsonl"
+            counter = aux / "counter"
+            self.write_stub(tools_dir / "fake-tool", "echo v1")
+            env = dict(os.environ)
+            env["PATH"] = f"{tools_dir}:{os.environ.get('PATH', '')}"
+            req = (("fake-tool", []), ("git", ["--version"]))
+            stages = [("count", ["/bin/sh", "-c", f"echo ran >> '{counter}'"], False)]
+
+            # First run executes stage and caches pass.
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=stages, required_tools=req), 0)
+            self.assertEqual(len(counter.read_text().splitlines()), 1)
+
+            # Second run with identical tree + toolchain hits cache.
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=stages, required_tools=req), 0)
+            self.assertEqual(len(counter.read_text().splitlines()), 1)
+
+            # Changing tool version invalidates cache and reruns.
+            self.write_stub(tools_dir / "fake-tool", "echo v2")
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=stages, required_tools=req), 0)
+            self.assertEqual(len(counter.read_text().splitlines()), 2)
+
+            # Removing tool from PATH fails immediately even with warm cache.
+            (tools_dir / "fake-tool").unlink()
+            self.assertEqual(CHECK.run_check(root, env=env, log_path=log_file, stages=stages, required_tools=req), 1)
+            self.assertEqual(len(counter.read_text().splitlines()), 2)
+
+    def test_check_fails_when_tree_mutates_during_run(self) -> None:
+        tmp, root = self.make_git_repo()
+        with tmp:
+            log_file = root / ".state" / "runs.jsonl"
+            req = (("git", ["--version"]),)
+            stages = [("mutate", ["/bin/sh", "-c", f"echo changed >> '{root}/file.txt'"], False)]
+            rc = CHECK.run_check(root, env=dict(os.environ), log_path=log_file, stages=stages, required_tools=req)
+            self.assertEqual(rc, 1)
+
+    def test_pre_push_hook_enforces_exact_head_and_clean_tree(self) -> None:
+        tmp, root = self.make_git_repo()
+        with tmp:
+            hook = root / ".githooks" / "pre-push"
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(PRE_PUSH_PATH.resolve(), hook)
+            hook.chmod(0o755)
+            # Stub bin/check to record invocations and pass.
+            marker = root / ".check-ran"
+            self.write_stub(root / "bin" / "check", f"echo ok > '{marker}'\nexit 0")
+            subprocess.run(["git", "add", ".githooks", "bin/check"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "hooks"], cwd=root, check=True)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            prev = subprocess.check_output(["git", "rev-parse", "HEAD~1"], cwd=root, text=True).strip()
+
+            # 1. Pushing an older commit while HEAD differs is rejected.
+            p1 = subprocess.run(
+                [str(hook)], cwd=root, input=f"refs/heads/other {prev} refs/heads/other 0000\n",
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(p1.returncode, 0)
+            self.assertFalse(marker.exists())
+
+            # 2. Pushing HEAD with unstaged local edits is rejected.
+            (root / "file.txt").write_text("dirty\n", encoding="utf-8")
+            p2 = subprocess.run(
+                [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(p2.returncode, 0)
+            self.assertFalse(marker.exists())
+
+            # 3. Clean HEAD push runs bin/check and succeeds.
+            subprocess.run(["git", "checkout", "--", "file.txt"], cwd=root, check=True)
+            p3 = subprocess.run(
+                [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
+                text=True, capture_output=True,
+            )
+            self.assertEqual(p3.returncode, 0, p3.stderr)
+            self.assertTrue(marker.exists())
+
+            # 4. Deletion-only push succeeds without requiring check.
+            marker.unlink()
+            zero = "0" * 40
+            p4 = subprocess.run(
+                [str(hook)], cwd=root, input=f"(delete) {zero} refs/heads/old {head}\n",
+                text=True, capture_output=True,
+            )
+            self.assertEqual(p4.returncode, 0, p4.stderr)
+            self.assertFalse(marker.exists())
+
+    def test_doctor_requires_exact_version_and_cli_success(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            app = base / "Kosmos.app"
+            plist = app / "Contents" / "Info.plist"
+            plist.parent.mkdir(parents=True)
+            cli = base / "kosmos"
+
+            def write_plist(source: str | None) -> None:
+                src_xml = f"<key>KosmosSource</key><string>{source}</string>" if source is not None else ""
+                plist.write_text(
+                    '<?xml version="1.0" encoding="UTF-8"?>'
+                    '<plist version="1.0"><dict>'
+                    '<key>CFBundleShortVersionString</key><string>0.1.0</string>'
+                    '<key>KosmosRecordVersion</key><string>1</string>'
+                    f"{src_xml}</dict></plist>\n",
+                    encoding="utf-8",
+                )
+
+            def run_doctor(cli_body: str, source: str | None) -> subprocess.CompletedProcess:
+                write_plist(source)
+                self.write_stub(cli, cli_body)
+                env = dict(os.environ)
+                env["KOSMOS_APP_PATH"] = str(app)
+                env["KOSMOS_CLI_PATH"] = str(cli)
+                env["KOSMOS_DOCTOR_SKIP_PROC"] = "1"
+                env["KOSMOS_DOCTOR_SKIP_LOG"] = "1"
+                return subprocess.run([str(DOCTOR_PATH)], env=env, text=True, capture_output=True)
+
+            # Exact version match succeeds.
+            ok = run_doctor('if [ "$1" = "ping" ]; then echo pong; else echo "0.1.0 (main ad90487)"; fi', "main ad90487")
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            # Substring mismatch (+uncommitted) fails.
+            dirty = run_doctor(
+                'if [ "$1" = "ping" ]; then echo pong; else echo "0.1.0 (main ad90487 +uncommitted)"; fi',
+                "main ad90487",
+            )
+            self.assertNotEqual(dirty.returncode, 0)
+
+            # Missing KosmosSource fails even when CLI outputs something.
+            missing = run_doctor('if [ "$1" = "ping" ]; then echo pong; else echo "0.1.0 (main ad90487)"; fi', None)
+            self.assertNotEqual(missing.returncode, 0)
+
+            # Non-zero CLI version exit fails.
+            bad_ver = run_doctor('if [ "$1" = "ping" ]; then echo pong; else echo "connection failed"; exit 1; fi', "main ad90487")
+            self.assertNotEqual(bad_ver.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

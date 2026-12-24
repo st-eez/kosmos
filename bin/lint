@@ -49,16 +49,23 @@ UNCHECKED_SENDABLE_ALLOWLIST = {
     "Sources/KosmosApp/Hiding.swift",
 }
 
-# Non-SwiftPM source/test directories checked by script/check-app-worker.sh and unittest.
-EXTRA_OWNED_DIRS = {
-    "Tests/AppWorkerLifecycle/",
-    "Tests/RepoChecks/",
+# Exact non-SwiftPM source files compiled by script/check-app-worker.sh.
+EXTRA_OWNED_FILES = {
+    "Tests/AppWorkerLifecycle/Check.swift",
+    "Tests/AppWorkerLifecycle/Shutdown.swift",
 }
 
-IMPORT_RE = re.compile(r"^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)")
+IMPORT_STMT_RE = re.compile(
+    r"(?:^|[;\n])\s*"
+    r"(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|package|internal|fileprivate|private)\s+)?"
+    r"import\s+"
+    r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)"
+)
 SUPPRESSION_RE = re.compile(r"\b(?:swiftlint:disable|periphery:ignore)\b")
 UNCHECKED_SENDABLE_RE = re.compile(r"@unchecked\s+Sendable\b")
-AX_MINIMIZE_WRITE_RE = re.compile(r"AXUIElementSetAttributeValue\([^)]*kAXMinimizedAttribute")
+AX_SET_CALL_RE = re.compile(r"\bAXUIElementSetAttributeValue\s*\(")
 APP_HIDE_CALL_RE = re.compile(r"\.\s*(?:hide|unhide)\s*\(\s*\)")
 MARKDOWN_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 CODE_FENCE_RE = re.compile(r"^\s*```")
@@ -68,19 +75,156 @@ def is_prod_source(rel: str) -> bool:
     return rel.endswith(".swift") and rel.startswith("Sources/") and not rel.startswith(PROBE_PREFIX)
 
 
-def strip_swift_comment(line: str) -> str:
-    idx = line.find("//")
-    return line if idx < 0 else line[:idx]
+def line_number(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
 
 
-def declared_package_dirs(root: Path) -> set[str]:
+def strip_swift_comments_and_strings(source: str) -> str:
+    """Replace Swift comments and string literal payloads with spaces, preserving line numbers and interpolations."""
+    n = len(source)
+    out = list(source)
+    i = 0
+
+    def blank(start: int, end: int) -> None:
+        for idx in range(start, end):
+            if out[idx] != "\n":
+                out[idx] = " "
+
+    # Stack of active string interpolation states: (raw_hashes, is_multiline, paren_depth)
+    interp_stack: list[tuple[int, bool, int]] = []
+
+    def consume_string(start: int, hashes: int, multiline: bool) -> int:
+        # `start` points to the first char after the opening quote(s).
+        j = start
+        close_delim = ('"""' if multiline else '"') + ("#" * hashes)
+        escape_prefix = "\\" + ("#" * hashes)
+        while j < n:
+            if source.startswith(close_delim, j):
+                end = j + len(close_delim)
+                blank(start, end)
+                return end
+            if source.startswith(escape_prefix, j):
+                after_esc = j + len(escape_prefix)
+                if after_esc < n and source[after_esc] == "(":
+                    # Blank string text up to and including `\(`, keep interpolation code live.
+                    blank(start, after_esc + 1)
+                    interp_stack.append((hashes, multiline, 1))
+                    return after_esc + 1
+                j = after_esc + (1 if after_esc < n else 0)
+                continue
+            j += 1
+        blank(start, n)
+        return n
+
+    while i < n:
+        ch = source[i]
+
+        # Track parentheses while inside a string interpolation `\( ... )`.
+        if interp_stack:
+            if ch == "(":
+                h, ml, depth = interp_stack[-1]
+                interp_stack[-1] = (h, ml, depth + 1)
+                i += 1
+                continue
+            if ch == ")":
+                h, ml, depth = interp_stack[-1]
+                if depth == 1:
+                    interp_stack.pop()
+                    out[i] = " "
+                    i = consume_string(i + 1, h, ml)
+                    continue
+                interp_stack[-1] = (h, ml, depth - 1)
+                i += 1
+                continue
+
+        # Single-line comment
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            end = source.find("\n", i + 2)
+            if end < 0:
+                end = n
+            blank(i, end)
+            i = end
+            continue
+
+        # Nested block comment
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if source[j] == "/" and j + 1 < n and source[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif source[j] == "*" and j + 1 < n and source[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+            continue
+
+        # Raw or regular string literal
+        if ch == "#" or ch == '"':
+            j = i
+            while j < n and source[j] == "#":
+                j += 1
+            hashes = j - i
+            if j < n and source[j] == '"':
+                if source.startswith('"""', j):
+                    blank(i, j + 3)
+                    i = consume_string(j + 3, hashes, multiline=True)
+                    continue
+                blank(i, j + 1)
+                i = consume_string(j + 1, hashes, multiline=False)
+                continue
+
+        i += 1
+
+    return "".join(out)
+
+
+def find_ax_minimize_writes(code: str) -> list[int]:
+    """Return 1-based line numbers of AXUIElementSetAttributeValue calls writing kAXMinimizedAttribute."""
+    lines: list[int] = []
+    n = len(code)
+    for m in AX_SET_CALL_RE.finditer(code):
+        depth = 1
+        j = m.end()
+        while j < n and depth > 0:
+            if code[j] == "(":
+                depth += 1
+            elif code[j] == ")":
+                depth -= 1
+            j += 1
+        args = code[m.end():j]
+        if re.search(r"\bkAXMinimizedAttribute\b", args):
+            lines.append(line_number(code, m.start()))
+    return lines
+
+
+def declared_package_files(root: Path) -> set[str]:
     if not (root / "Package.swift").is_file():
         return set()
     raw = subprocess.check_output(["swift", "package", "describe", "--type", "json"], cwd=root, text=True)
     desc = json.loads(raw)
-    dirs = {t["path"].rstrip("/") + "/" for t in desc.get("targets", []) if t.get("path")}
-    dirs.update(EXTRA_OWNED_DIRS)
-    return dirs
+    owned: set[str] = set(EXTRA_OWNED_FILES)
+    for target in desc.get("targets", []):
+        tpath = (target.get("path") or "").rstrip("/")
+        if not tpath:
+            continue
+        sources = target.get("sources") or []
+        has_c_sources = False
+        for src in sources:
+            rel = f"{tpath}/{src}"
+            owned.add(rel)
+            if src.endswith((".c", ".m", ".mm", ".cpp")):
+                has_c_sources = True
+        if has_c_sources:
+            target_dir = root / tpath
+            if target_dir.is_dir():
+                for hdr in target_dir.rglob("*.h"):
+                    owned.add(hdr.relative_to(root).as_posix())
+    return owned
 
 
 def listed_files(root: Path) -> list[str]:
@@ -92,12 +236,12 @@ def listed_files(root: Path) -> list[str]:
     return [f for f in files if (root / f).is_file()]
 
 
-def check_repo(root: Path, files: list[str] | None = None, allowed_dirs: set[str] | None = None) -> list[str]:
+def check_repo(root: Path, files: list[str] | None = None, owned_files: set[str] | None = None) -> list[str]:
     findings: list[str] = []
     if files is None:
         files = listed_files(root)
-    if allowed_dirs is None:
-        allowed_dirs = declared_package_dirs(root)
+    if owned_files is None:
+        owned_files = declared_package_files(root)
 
     swift_or_c_exts = (".swift", ".m", ".c", ".h")
 
@@ -106,66 +250,75 @@ def check_repo(root: Path, files: list[str] | None = None, allowed_dirs: set[str
         if not full.is_file():
             continue
 
-        # 1. Source inventory: every tracked Swift/ObjC/C file under Sources/ or Tests/ belongs to a target.
+        # 1. Source inventory: every tracked Swift/ObjC/C/header file under Sources/ or Tests/ must be owned.
         if (rel.startswith("Sources/") or rel.startswith("Tests/")) and rel.endswith(swift_or_c_exts):
-            if allowed_dirs and not any(rel.startswith(prefix) for prefix in allowed_dirs):
+            if owned_files and rel not in owned_files:
                 findings.append(
-                    f"{rel}:1 kosmos/source-inventory: source file is not owned by any Package.swift target. "
-                    "Move it into a declared target or remove the orphan file."
+                    f"{rel}:1 kosmos/source-inventory: source file is not compiled by any Package.swift target or test script. "
+                    "Add it to a declared target or remove the orphan file."
                 )
 
         if not rel.endswith(".swift"):
             continue
 
         prod = is_prod_source(rel)
-        lines = full.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw_text = full.read_text(encoding="utf-8", errors="replace")
+        raw_lines = raw_text.splitlines()
 
         # 2. Max lines for production Swift files.
-        if prod and len(lines) > MAX_PROD_LINES:
+        if prod and len(raw_lines) > MAX_PROD_LINES:
             findings.append(
-                f"{rel}:1 kosmos/max-lines: file has {len(lines)} lines (limit {MAX_PROD_LINES}). "
+                f"{rel}:1 kosmos/max-lines: file has {len(raw_lines)} lines (limit {MAX_PROD_LINES}). "
                 "Split a self-contained responsibility into its own file."
             )
 
-        # 3. Line-level rules across Swift files.
-        for lineno, line in enumerate(lines, start=1):
+        # 3. Suppression ban inspects raw lines (suppressions live in comments).
+        for lineno, line in enumerate(raw_lines, start=1):
             if SUPPRESSION_RE.search(line):
                 findings.append(
                     f"{rel}:{lineno} kosmos/suppression: lint or dead-code suppression comments are banned. "
                     "Fix the finding or update the rule config."
                 )
 
-            code = strip_swift_comment(line)
+        # 4. Syntax-aware checks on executable Swift code (comments and string literals stripped).
+        code = strip_swift_comments_and_strings(raw_text)
 
-            m = IMPORT_RE.match(code)
-            if m:
-                mod = m.group(1)
-                if rel.startswith("Sources/KosmosCore/") and mod in CORE_FORBIDDEN_IMPORTS:
-                    findings.append(
-                        f"{rel}:{lineno} kosmos/core-layer: KosmosCore must stay pure and cannot import {mod}."
-                    )
-                if (rel.startswith("Sources/KosmosIPC/") or rel.startswith("Sources/kosmos/")) and mod in IPC_FORBIDDEN_IMPORTS:
-                    findings.append(
-                        f"{rel}:{lineno} kosmos/ipc-no-foundation: {rel.split('/')[1]} must stay fast to launch and cannot import {mod}."
-                    )
-                if mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIX):
-                    findings.append(
-                        f"{rel}:{lineno} kosmos/private-api-boundary: CKosmosSweep is restricted to kosmos-probe."
-                    )
+        for m in IMPORT_STMT_RE.finditer(code):
+            mod = m.group(1)
+            lineno = line_number(code, m.start(1))
+            if rel.startswith("Sources/KosmosCore/") and mod in CORE_FORBIDDEN_IMPORTS:
+                findings.append(
+                    f"{rel}:{lineno} kosmos/core-layer: KosmosCore must stay pure and cannot import {mod}."
+                )
+            if (rel.startswith("Sources/KosmosIPC/") or rel.startswith("Sources/kosmos/")) and mod in IPC_FORBIDDEN_IMPORTS:
+                findings.append(
+                    f"{rel}:{lineno} kosmos/ipc-no-foundation: {rel.split('/')[1]} must stay fast to launch and cannot import {mod}."
+                )
+            if mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIX):
+                findings.append(
+                    f"{rel}:{lineno} kosmos/private-api-boundary: CKosmosSweep is restricted to kosmos-probe."
+                )
 
-            if prod and UNCHECKED_SENDABLE_RE.search(code) and rel not in UNCHECKED_SENDABLE_ALLOWLIST:
+        if prod and rel not in UNCHECKED_SENDABLE_ALLOWLIST:
+            for m in UNCHECKED_SENDABLE_RE.finditer(code):
+                lineno = line_number(code, m.start())
                 findings.append(
                     f"{rel}:{lineno} kosmos/unchecked-sendable: new @unchecked Sendable conformance outside the allowlist. "
                     "Prefer actor isolation, Mutex, or Atomic."
                 )
 
-            if prod and rel not in HIDING_OWNERS and not rel.startswith(HIDING_OWNER_PREFIXES):
-                if AX_MINIMIZE_WRITE_RE.search(code) or APP_HIDE_CALL_RE.search(code):
-                    findings.append(
-                        f"{rel}:{lineno} kosmos/hiding-owner: hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only."
-                    )
+        if prod and rel not in HIDING_OWNERS and not rel.startswith(HIDING_OWNER_PREFIXES):
+            for lineno in find_ax_minimize_writes(code):
+                findings.append(
+                    f"{rel}:{lineno} kosmos/hiding-owner: hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only."
+                )
+            for m in APP_HIDE_CALL_RE.finditer(code):
+                lineno = line_number(code, m.start())
+                findings.append(
+                    f"{rel}:{lineno} kosmos/hiding-owner: hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only."
+                )
 
-    # 4. Doc link integrity across root guidance and docs/.
+    # 5. Doc link integrity across root guidance and docs/.
     doc_files = [
         f for f in files
         if f in {"AGENTS.md", "README.md", "REVIEW.md"} or (f.startswith("docs/") and f.endswith(".md"))
@@ -195,7 +348,7 @@ def check_repo(root: Path, files: list[str] | None = None, allowed_dirs: set[str
                 if not resolved.exists():
                     findings.append(f"{rel}:{lineno} kosmos/doc-links: broken link '{target}' (missing {target_path}).")
 
-    # 5. Git hooks must be executable when present.
+    # 6. Git hooks must be executable when present.
     for hook in (".githooks/pre-commit", ".githooks/pre-push"):
         hook_path = root / hook
         if hook_path.is_file() and not os.access(hook_path, os.X_OK):
