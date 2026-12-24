@@ -9,8 +9,8 @@ private let signposter = OSSignposter(subsystem: "io.github.st-eez.kosmos", cate
 
 /// Turns commands, the inventory's window events and key window reports, mouse presses,
 /// modifier drags and pointer movement into Session changes. Carries out the Session's plans
-/// through the app workers, Hiding, the focus queue and Slides, and publishes each change to
-/// the bar and the borders (docs/overview.md, section 4.3; tla/Kosmos.tla).
+/// through the app workers, Hiding and the focus queue, and publishes each change to the bar
+/// and the borders (docs/overview.md, section 4.3; tla/Kosmos.tla).
 @MainActor
 final class Controller {
     var session: Session
@@ -119,6 +119,8 @@ final class Controller {
         inventory.onAppExited = { [weak self] pid in self?.hiding.forgetExited(pid) }
         hiding.environment = Hiding.Environment(
             demands: { [weak self] in self?.concealDemands() ?? ([:], [], [:]) },
+            waitingShow: { [weak self] in self?.order.waitingShow ?? [] },
+            waitingHide: { [weak self] in self?.order.waitingHide ?? [] },
             worker: { [inventory] in inventory.worker($0) },
             windowsOfApp: { [weak self] in self?.windowsOfApp($0) ?? [] },
             onRevealed: { [inventory] in inventory.clearDepartures($0) }
@@ -298,11 +300,8 @@ final class Controller {
         if resyncs { needsResync = false }
         // Ended first, so their batches go ahead of this plan's (docs/hiding.md).
         if !peeking.peeks.isEmpty { peeksGiveWay(show: show, hide: hide, resync: resyncs) }
-        let entering = session.entering(show: show, hide: hide, frames: plan.frames.keys,
-                                        concealed: { self.isConcealedOrConcealing($0) },
-                                        display: { inventory.windows[$0].flatMap { session.display(under: $0.frame) } })
         // Before the writes, which wait for the batches that conceal their windows.
-        let added = order.add(show: show, hide: hide, entering: entering).map(\.number)
+        let added = (show.isEmpty && hide.isEmpty) ? [] : [order.add(show: show, hide: hide).number]
         // One that shows nothing and asks for no focus, as the conceal of a window an agent
         // opened, keys nothing, so a user's key in a window Kosmos does not focus, as Finder's
         // desktop, stays (docs/focus.md).
@@ -368,7 +367,16 @@ final class Controller {
                 byPID[pid] = demand
             }
         }
-        for id in session.parked(because: .fullscreen) + Array(session.lifted) {
+        for reason in [ParkReason.appHidden, .minimized, .closedByApp, .fullscreen] {
+            for id in session.parked(because: reason) {
+                guard let pid = pid(of: id) else { continue }
+                var demand = byPID[pid] ?? ConcealLedger.AppDemand()
+                demand.parked.insert(id)
+                if reason == .fullscreen { demand.blocksWholeAppHide = true }
+                byPID[pid] = demand
+            }
+        }
+        for id in session.lifted {
             guard let pid = pid(of: id) else { continue }
             var demand = byPID[pid] ?? ConcealLedger.AppDemand()
             demand.blocksWholeAppHide = true
@@ -384,11 +392,18 @@ final class Controller {
         owner.filter { $0.value == pid }.map(\.key)
     }
 
-    /// Re-runs concealment without changing focus (used after an unprompted app self-unhide or
-    /// unminimize on a Kosmos-concealed target, or at the adoption bound).
-    func reconcileHiding() {
+    /// Re-runs concealment after an unprompted app self-unhide or unminimize on a Kosmos-concealed
+    /// target, or at the adoption bound. Pass `focusFirst: true` so focus leaves the self-unhidden
+    /// app before Phase 3 re-conceals it.
+    func reconcileHiding(focusFirst: Bool = false) {
         guard managing, !sessionLocked else { return }
-        hiding.apply { [weak self] _, _ in self?.updateBorders() }
+        hiding.apply(
+            beforeConceal: { [weak self] resume in
+                guard let self, focusFirst else { return resume(true) }
+                self.requestFocus(self.session.intent) { resume(true) }
+            },
+            done: { [weak self] _, _ in self?.updateBorders() }
+        )
     }
 
     /// A batch whose revealed windows' writes are still landing waits, with every batch after
@@ -419,15 +434,14 @@ final class Controller {
         let submitted = ContinuousClock.now
         hiding.apply(
             beforeConceal: { [weak self] resume in
-                guard let self else { return resume() }
+                guard let self else { return resume(true) }
                 // A newer switch focuses for itself (tla/Kosmos.tla, Resume), and for an older one
                 // whose focus it took over when it asks for none.
                 if context.focuses { self.focusOwed = (self.focusOwed ?? false) || context.fromCommand }
-                guard batch.number == self.order.lastNumber, let fromCommand = self.focusOwed else {
-                    return resume()
-                }
+                guard batch.number == self.order.lastNumber else { return resume(false) }
+                guard let fromCommand = self.focusOwed else { return resume(true) }
                 self.focusOwed = nil
-                self.requestFocus(self.session.intent, fromCommand: fromCommand, done: resume)
+                self.requestFocus(self.session.intent, fromCommand: fromCommand) { resume(true) }
             },
             done: { [weak self] outcome, timing in
                 guard let self else { return }
@@ -458,6 +472,9 @@ final class Controller {
                     self.needsResync = true
                 case .partial:
                     controllerLog.notice("switch hiding partially unconfirmed; next switch reconciles")
+                    self.needsResync = true
+                case .cancelled:
+                    controllerLog.notice("switch hiding cancelled by full recovery")
                     self.needsResync = true
                 }
                 // Only after the focus request. A stale switch's reveal is checked by the switch
@@ -659,11 +676,10 @@ final class Controller {
                                     flashing: Set(flashes.keys)) { id in
             guard !isConcealed(id), !order.conceals(id),
                   let row = inventory.windows[id], row.orderedIn else { return nil }
-            return (row.frame, row.cornerRadius, nil)
+            return (row.frame, row.cornerRadius)
         }
         borderWindows.show(shown.reduce(into: [:]) { result, entry in
-            result[entry.key] = ShownBorder(border: entry.value, level: inventory.windows[entry.key]?.level ?? 0,
-                                            alpha: 1, sliding: false)
+            result[entry.key] = ShownBorder(border: entry.value, level: inventory.windows[entry.key]?.level ?? 0)
         }, fullscreen: fullscreenDisplays)
     }
 

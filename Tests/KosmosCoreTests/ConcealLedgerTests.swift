@@ -109,6 +109,87 @@ private func applyFull(_ plan: ConcealLedger.Plan, to ledger: inout ConcealLedge
     #expect(blocked.conceal.isEmpty)
 }
 
+@Test func unconfirmedHideAndMinimizeStayOwnedAndRecordedUntilObservedOrRevealed() {
+    var ledger = ConcealLedger()
+    let hidePlan = ledger.plan(demands: [10: .init(wantedHidden: [1]), 20: .init(wantedVisible: [2], wantedHidden: [3])])
+    #expect(hidePlan.conceal.hideApps == [10])
+    #expect(hidePlan.conceal.minimizeWindows == [20: [3]])
+
+    // Neither hide nor minimize confirmed within 500 ms -> marked pending, NOT dropped!
+    ledger.commitConceal(pendingHiddenApps: [10], pendingMinimizedWindows: [3: 20])
+    #expect(ledger.isAppHidden(10))
+    #expect(ledger.isWindowMinimized(3))
+    #expect(ledger.recordHiddenApps == [10])
+    #expect(ledger.recordMinimizedOwners == [3: 20])
+
+    // If the stalled app later processes the hide/minimize, Kosmos still owns it and promotes it.
+    let ownedHide = ledger.noteObservedHidden(app: 10)
+    let ownedMin = ledger.noteObservedMinimized(window: 3)
+    #expect(ownedHide && ownedMin)
+    #expect(ledger.hiddenApps == [10] && ledger.pendingHideApps.isEmpty)
+    #expect(ledger.minimizedOwners == [3: 20] && ledger.pendingMinimizedOwners.isEmpty)
+
+    // If a pending hide is wanted visible BEFORE the late notification arrives, plan reveals it.
+    var pendingOnly = ConcealLedger()
+    pendingOnly.commitConceal(pendingHiddenApps: [10], pendingMinimizedWindows: [3: 20])
+    let revealPlan = pendingOnly.plan(demands: [10: .init(wantedVisible: [1]), 20: .init(wantedVisible: [2, 3])])
+    #expect(revealPlan.reveal.unhideApps == [10])
+    #expect(revealPlan.reveal.unminimizeWindows == [20: [3]])
+    applyFull(revealPlan, to: &pendingOnly)
+    #expect(pendingOnly.recordHiddenApps.isEmpty && pendingOnly.recordMinimizedOwners.isEmpty)
+}
+
+@Test func userCmdHOnSplitAppDoesNotUnminimizeHiddenWorkspaceWindow() {
+    // W1 on shown workspace 5, W2 on hidden workspace 7 (minimized by Kosmos).
+    var ledger = ConcealLedger(minimizedOwners: [2: 10])
+    // User presses Cmd-H: Kosmos parks both W1 and W2 as .appHidden -> parked=[1, 2], wantedVisible=[], wantedHidden=[].
+    let duringCmdH = ledger.plan(demands: [10: .init(parked: [1, 2])])
+    #expect(duringCmdH.isEmpty)
+    #expect(ledger.minimizedOwners == [2: 10])
+
+    // User later unhides the app: W1 returns on shown ws 5, W2 stays on hidden ws 7 -> W2 stays minimized.
+    let afterUnhideSameWS = ledger.plan(demands: [10: .init(wantedVisible: [1], wantedHidden: [2])])
+    #expect(afterUnhideSameWS.isEmpty)
+
+    // Switching to ws 7 unminimizes W2 cleanly.
+    let showWS7 = ledger.plan(demands: [10: .init(wantedVisible: [1, 2])])
+    #expect(showWS7.reveal.unminimizeWindows == [10: [2]])
+    applyFull(showWS7, to: &ledger)
+    #expect(ledger.minimizedOwners.isEmpty)
+}
+
+@Test func deferRevealDeferConcealAndFrontmostGuardPreserveBatchOrderAndFocusBeforeHide() {
+    // Window 1 (pid 10) is hidden and its frame write is still landing in a waiting BatchOrder batch.
+    // Window 4 (pid 20) belongs only to that waiting batch's hide list; pid 30 is currently frontmost
+    // while focus was deferred to the newer batch.
+    let ledger = ConcealLedger(hiddenApps: [10])
+    let demands: [Int32: ConcealLedger.AppDemand] = [
+        10: .init(wantedVisible: [1]),
+        20: .init(wantedVisible: [8], wantedHidden: [4, 9]),
+        30: .init(wantedHidden: [3]),
+        40: .init(wantedHidden: [5]),
+    ]
+    let superseded = ledger.plan(demands: demands, deferReveal: [1], deferConceal: [4], deferFrontmostPID: 30)
+    #expect(superseded.reveal.isEmpty)
+    #expect(superseded.conceal.hideApps == [40])
+    #expect(superseded.conceal.minimizeWindows == [20: [9]])
+
+    // Split app that is currently frontmost also defers its minimize when focus was deferred.
+    let splitFrontmost = ledger.plan(demands: demands, deferReveal: [1], deferConceal: [4], deferFrontmostPID: 20)
+    #expect(splitFrontmost.conceal.minimizeWindows.isEmpty)
+    #expect(splitFrontmost.conceal.hideApps == [30, 40])
+
+    // Whole-app hide is deferred if any unconcealed window of the app belongs to a waiting batch.
+    let wholeDeferred = ledger.plan(demands: demands, deferReveal: [1], deferConceal: [5])
+    #expect(wholeDeferred.conceal.hideApps == [30])
+
+    // Once the newer batch is ready (no deferred windows or focus), window 1 reveals and all outgoing conceal.
+    let finalPlan = ledger.plan(demands: demands)
+    #expect(finalPlan.reveal.unhideApps == [10])
+    #expect(finalPlan.conceal.hideApps == [30, 40])
+    #expect(finalPlan.conceal.minimizeWindows == [20: [4, 9]])
+}
+
 @Test func adoptionHoldsPreventPrematureRevealUntilCleared() {
     let ledger = ConcealLedger(hiddenApps: [10], minimizedOwners: [201: 20])
     // Before admission completes, empty demands must NOT reveal held adopted apps or windows.

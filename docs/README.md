@@ -22,25 +22,24 @@ prefix.
   `KosmosSkyLight/SkyLight.swift`, `kosmos-probe/Events.swift`, `kosmos-probe/Policy.swift`,
   `kosmos-probe/PolicyExits.swift`, `kosmos-probe/WindowKinds.swift`.
 - [geometry.md](geometry.md): frame writes and read backs, sizes a window refuses, the
-  user's resizes and moves of tiled windows, Accessibility timeouts and backoff, and
-  window slides.
+  user's resizes and moves of tiled windows, and Accessibility timeouts and backoff.
   Code: `KosmosCore/FrameLedger.swift`, `KosmosCore/TileRewrites.swift`, `KosmosCore/AXBackoff.swift`,
-  `KosmosCore/LeftButton.swift`, `KosmosCore/Session.swift`, `KosmosCore/Slide.swift`,
-  `KosmosApp/AppWorker.swift`, `KosmosApp/Slides.swift`, `KosmosApp/Controller.swift`,
+  `KosmosCore/LeftButton.swift`, `KosmosCore/Session.swift`,
+  `KosmosApp/AppWorker.swift`, `KosmosApp/Controller.swift`,
   `KosmosApp/Controller+Windows.swift`, `KosmosApp/Controller+Mouse.swift`,
   `script/bench-relayout.sh`, `script/bench-frames.sh`, `KosmosBench/`, `kosmos-probe/Bench.swift`,
   `kosmos-probe/Frames.swift`, `kosmos-probe/AXTimeout.swift`,
   `kosmos-probe/Constraints.swift`, `kosmos-probe/DisplayClamp.swift`,
   `kosmos-probe/SlideSync.swift`, `KosmosApp/AppDelegate.swift` (the quit),
   `Tests/AppWorkerLifecycle/`, `script/check-app-worker.sh`.
-- [hiding.md](hiding.md): the holding Space, conceal and reveal batches and their
-  confirmation, which concealed windows keep their ordinary Space, recovery, the handover
-  across a restart, Mission Control, and peeks of concealed windows for screenshots.
+- [hiding.md](hiding.md): hybrid concealment using whole-app hiding and split-app
+  minimization, reveal/focus/conceal batch ordering, v2 recovery and handover across a
+  restart, and peeks of concealed windows for screenshots.
   Code: `KosmosApp/Hiding.swift`, `KosmosApp/Guardian.swift`,
   `kosmos-guardian/main.swift`, `KosmosCore/ConcealLedger.swift`, `KosmosCore/BatchOrder.swift`,
   `KosmosCore/FrameLedger.swift`, `KosmosApp/Controller.swift`,
   `KosmosApp/AppDelegate.swift`, `KosmosRecovery/`, `KosmosSkyLight/Displays.swift`,
-  `CKosmos/KosmosBridge.m`, `kosmos-probe/Hiding.swift`, `kosmos-probe/RevealSlide.swift`,
+  `CKosmosSweep/BridgedSpaces.m`, `kosmos-probe/Hiding.swift`, `kosmos-probe/RevealSlide.swift`,
   `kosmos-probe/Handover.swift`, `kosmos-probe/MissionControl.swift`, `kosmos-probe/Peek.swift`,
   `kosmos-probe/PeekApps.swift`, `CKosmosSweep/Peek.m`, `KosmosCore/Peek.swift`,
   `KosmosApp/Controller+Peek.swift`, `script/install.sh`, `tla/Handover.tla`.
@@ -115,10 +114,10 @@ prefix.
   `KosmosCore/Session+Drags.swift`, `KosmosCore/TreeCommands.swift`,
   `KosmosApp/Controller+Mouse.swift`.
 - [borders.md](borders.md): borders around windows in windows of Kosmos's own, which
-  windows get one, their shape, stacking and Spaces, how they follow frames, focus and
-  slides, and what they cost against JankyBorders.
-  Code: `KosmosCore/Borders.swift`, `KosmosApp/Borders.swift`, `KosmosApp/Controller.swift`,
-  `KosmosApp/Controller+Windows.swift`, `KosmosApp/Slides.swift`,
+  windows get one, their shape, stacking and Spaces, how they follow frames and focus, and
+  what they cost against JankyBorders.
+  Code: `KosmosCore/Borders.swift`, `KosmosCore/BorderPool.swift`, `KosmosApp/Borders.swift`,
+  `KosmosApp/Controller.swift`, `KosmosApp/Controller+Windows.swift`,
   `KosmosSkyLight/SkyLight.swift`, `kosmos-probe/Borders.swift`,
   `kosmos-probe/BorderHop.swift`, `kosmos-probe/SlideSync.swift`, `kosmos-probe/CALock.swift`.
 

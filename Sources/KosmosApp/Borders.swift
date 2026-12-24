@@ -57,7 +57,7 @@ final class Borders {
 
     /// `fullscreen`: the displays that may show a native fullscreen Space (docs/borders.md).
     func show(_ shown: [WindowID: ShownBorder], fullscreen: Set<DisplayID> = []) {
-        for step in pool.show(shown, held: [], fullscreen: fullscreen, make: { BorderWindow(display: $0, frame: $1) }) {
+        for step in pool.show(shown, fullscreen: fullscreen, make: { BorderWindow(display: $0, frame: $1) }) {
             apply(step)
         }
     }
@@ -71,24 +71,17 @@ final class Borders {
                 border \(window.windowNumber) put back on display \(window.display) in \
                 \(ms(since: began), format: .fixed(precision: 2)) ms
                 """)
-        case .clear(let window):
-            window.clear()
-        case .ready(let window, let target, let next), .orderIn(let window, let target, let next):
+        case .orderIn(let window, let target, let next):
             orderIn(window, next, below: target)
-        case .show(let window, let target, let next, let taken):
+        case .show(let window, let target, let next):
             // Setting another level can move the border within the stacking order.
             let leveled = window.level.rawValue != Int(next.level)
             window.show(next)
             if leveled { window.order(.below, relativeTo: Int(target)) }
-            guard taken else { return }
-            pin(window, to: target, thenShow: false)
-            bordersLog.debug("ring of \(target) moved to border \(window.windowNumber), ready on display \(window.display)")
         case .wait(let window, let target):
             // Ordered in there before its move, it would draw on the fullscreen app, and a
             // frame set before the move might take it back to the fullscreen Space.
             pin(window, to: target, thenShow: true)
-        case .hand:
-            break
         }
     }
 
@@ -182,12 +175,6 @@ private final class BorderWindow: NSWindow {
         shown = nil
     }
 
-    func clear() {
-        guard var next = shown else { return }
-        next.alpha = 0
-        show(next)
-    }
-
     func show(_ next: ShownBorder) {
         guard next != shown else { return }
         let previous = shown
@@ -211,7 +198,7 @@ private final class BorderWindow: NSWindow {
             let color = border.color
             ring.borderColor = CGColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
         }
-        ring.opacity = Float(next.alpha)
+        ring.opacity = 1
         CATransaction.commit()
     }
 }

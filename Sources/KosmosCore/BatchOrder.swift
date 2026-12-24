@@ -26,6 +26,19 @@ public struct BatchOrder: Sendable {
 
     public var isWaiting: Bool { sent < batches.count }
 
+    /// Windows whose reveals belong to batches still waiting for frame writes to land.
+    public var waitingShow: Set<WindowID> {
+        guard isWaiting else { return [] }
+        return Set(batches[sent...].flatMap(\.show))
+    }
+
+    /// Windows whose conceals belong only to waiting batches (not any already-sent batch).
+    public var waitingHide: Set<WindowID> {
+        guard isWaiting else { return [] }
+        let sentHide = Set(batches[..<sent].flatMap(\.hide))
+        return Set(batches[sent...].flatMap(\.hide)).subtracting(sentHide)
+    }
+
     /// The first batch waiting.
     var next: Batch? { isWaiting ? batches[sent] : nil }
 
@@ -44,7 +57,7 @@ public struct BatchOrder: Sendable {
         return batch
     }
 
-    /// A peek's end, which puts its window back in the holding Space: sent at once, ahead of
+    /// A peek's end, which puts its window back into concealment: sent at once, ahead of
     /// the batches waiting, before its write back, which waits for it (docs/hiding.md).
     public mutating func addSent(hide: [WindowID]) -> Batch {
         numbered += 1
@@ -52,16 +65,6 @@ public struct BatchOrder: Sendable {
         batches.insert(batch, at: sent)
         sent += 1
         return batch
-    }
-
-    /// A switch's batches, before its plan's writes. `entering`, windows on screen that the
-    /// reveal takes in (Session.entering), get a batch of their own that conceals them first,
-    /// and the reveal shows them with the rest.
-    public mutating func add(show: [WindowID], hide: [WindowID], entering: [WindowID]) -> [Batch] {
-        var added: [Batch] = []
-        if !entering.isEmpty { added.append(add(show: [], hide: entering)) }
-        if !(show.isEmpty && hide.isEmpty) { added.append(add(show: show + entering.filter { !show.contains($0) }, hide: hide)) }
-        return added
     }
 
     /// The writes to send now. A write waits while a batch not done conceals its window, and

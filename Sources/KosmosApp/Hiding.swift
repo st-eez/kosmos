@@ -1,4 +1,5 @@
 import AppKit
+import CKosmos
 import KosmosCore
 import KosmosRecovery
 import KosmosSkyLight
@@ -18,6 +19,8 @@ final class Hiding {
     struct Environment {
         let demands: @MainActor () -> (demands: [pid_t: ConcealLedger.AppDemand],
                                        holdingApps: Set<pid_t>, holdingWindows: [WindowID: pid_t])
+        let waitingShow: @MainActor () -> Set<WindowID>
+        let waitingHide: @MainActor () -> Set<WindowID>
         let worker: @MainActor (pid_t) -> AppWorker?
         let windowsOfApp: @MainActor (pid_t) -> [WindowID]
         let onRevealed: @MainActor ([WindowID]) -> Void
@@ -37,12 +40,14 @@ final class Hiding {
         case confirmed
         /// Guardian was not ready, so only reveals ran and nothing new was concealed.
         case revealedOnly
-        /// One or more hide/minimize or reveal calls did not confirm; ledger reflects actual state.
+        /// One or more hide/minimize or reveal calls did not confirm; pending conceals stay owned and recorded.
         case partial
+        /// The queued job was cancelled by a full recovery.
+        case cancelled
     }
 
     private struct Job {
-        let beforeConceal: @MainActor (@escaping @MainActor () -> Void) -> Void
+        let beforeConceal: @MainActor (@escaping @MainActor (Bool) -> Void) -> Void
         let done: @MainActor (Outcome, Timing) -> Void
     }
 
@@ -65,6 +70,7 @@ final class Hiding {
 
     private var queue: [Job] = []
     private var running = false
+    private var recoveryGeneration = 0
 
     /// A description while concealed apps or windows could not all be restored, nil once clear.
     var onProblem: (@MainActor (String?) -> Void)?
@@ -97,9 +103,11 @@ final class Hiding {
 
     // MARK: Notification & Order-Change Ownership
 
-    /// True while Kosmos is hiding or holds `pid` hidden, suppressing user Cmd-H parking.
+    /// True while Kosmos is hiding, holds hidden, or sent a still-pending hide for `pid`.
+    /// Promotes a pending hide to confirmed when the notification arrives late, suppressing Cmd-H parking.
     func ownsHideEvent(_ pid: pid_t) -> Bool {
-        inFlightHide.contains(pid) || ledger.isAppHidden(pid)
+        if inFlightHide.contains(pid) { return true }
+        return ledger.noteObservedHidden(app: pid)
     }
 
     /// True if an unhide notification for `pid` belongs to Kosmos's own `unhide()`.
@@ -115,9 +123,11 @@ final class Hiding {
 
     func clearRecentUnhide(_ pid: pid_t) { recentUnhides[pid] = nil }
 
-    /// True while Kosmos is minimizing or holds `id` minimized, suppressing user Cmd-M parking.
+    /// True while Kosmos is minimizing, holds minimized, or sent a still-pending minimize for `id`.
+    /// Promotes a pending minimize to confirmed when the report arrives late, suppressing Cmd-M parking.
     func ownsMinimizeEvent(_ id: WindowID) -> Bool {
-        inFlightMinimize[id] != nil || ledger.isWindowMinimized(id)
+        if inFlightMinimize[id] != nil { return true }
+        return ledger.noteObservedMinimized(window: id)
     }
 
     /// True if a deminiaturize notification for `id` belongs to Kosmos's own unminimize.
@@ -165,15 +175,18 @@ final class Hiding {
 
     func forgetExited(_ pid: pid_t) {
         recentUnhides[pid] = nil
-        let hadState = ledger.isAppHidden(pid) || ledger.minimizedOwners.values.contains(pid)
+        let hadState = ledger.isAppHidden(pid) || ledger.recordMinimizedOwners.values.contains(pid)
         ledger.forget(app: pid)
         if hadState { _ = publishCurrentRecord() }
     }
 
     // MARK: Serialized Reveal -> Focus -> Conceal
 
+    /// `beforeConceal`: runs between Phase 1 (reveal) and Phase 3 (conceal). Pass `false` to its
+    /// continuation when focus was deferred to a newer batch so Phase 3 does not conceal the
+    /// currently frontmost app before focus leaves it.
     func apply(
-        beforeConceal: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { $0() },
+        beforeConceal: @escaping @MainActor (@escaping @MainActor (Bool) -> Void) -> Void = { $0(true) },
         done: @escaping @MainActor (Outcome, Timing) -> Void
     ) {
         queue.append(Job(beforeConceal: beforeConceal, done: done))
@@ -193,14 +206,18 @@ final class Hiding {
         }
     }
 
-    private func currentPlan() -> ConcealLedger.Plan? {
+    private func currentPlan(deferFrontmost: Bool = false) -> ConcealLedger.Plan? {
         guard let env = environment else { return nil }
         let state = env.demands()
+        let deferFront: pid_t? = deferFrontmost ? kosmos_front_pid() : nil
         return ledger.plan(demands: state.demands, canConceal: canConceal,
-                           holdingApps: state.holdingApps, holdingWindows: state.holdingWindows)
+                           holdingApps: state.holdingApps, holdingWindows: state.holdingWindows,
+                           deferReveal: env.waitingShow(), deferConceal: env.waitingHide(),
+                           deferFrontmostPID: deferFront)
     }
 
     private func execute(_ job: Job) async -> (Outcome, Timing) {
+        let gen = recoveryGeneration
         var timing = Timing()
         let revealOnly = !canConceal
         var hadPartialFailure = false
@@ -208,7 +225,8 @@ final class Hiding {
         // Phase 1: Reveal (minimizeBeforeUnhide -> unhideApps -> unminimizeWindows).
         let tReveal = ContinuousClock.now
         if let revealPlan = currentPlan()?.reveal, !revealPlan.isEmpty {
-            let (revealedIDs, ok) = await runReveal(revealPlan, timing: &timing)
+            let (revealedIDs, ok) = await runReveal(revealPlan, generation: gen, timing: &timing)
+            guard recoveryGeneration == gen else { return (.cancelled, timing) }
             if !ok { hadPartialFailure = true }
             if !revealedIDs.isEmpty { environment?.onRevealed(revealedIDs) }
             _ = publishCurrentRecord()
@@ -217,15 +235,18 @@ final class Hiding {
 
         // Phase 2: Focus (switches frontmost app away from outgoing apps before hiding them).
         let tFocus = ContinuousClock.now
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            job.beforeConceal { continuation.resume() }
+        let mayHideFrontmost = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            job.beforeConceal { continuation.resume(returning: $0) }
         }
+        guard recoveryGeneration == gen else { return (.cancelled, timing) }
         timing.focused = ContinuousClock.now - tFocus
 
-        // Phase 3: Conceal (recomputed from live demands so newer switches never get clobbered).
+        // Phase 3: Conceal (recomputed from live demands, respecting waiting batches and deferred focus).
         let tConceal = ContinuousClock.now
-        if let concealPlan = currentPlan()?.conceal, !concealPlan.isEmpty {
-            let ok = await runConceal(concealPlan, timing: &timing)
+        if let concealPlan = currentPlan(deferFrontmost: !mayHideFrontmost)?.conceal,
+           !concealPlan.isEmpty {
+            let ok = await runConceal(concealPlan, generation: gen, timing: &timing)
+            guard recoveryGeneration == gen else { return (.cancelled, timing) }
             if !ok { hadPartialFailure = true }
             _ = publishCurrentRecord()
         }
@@ -236,7 +257,7 @@ final class Hiding {
         return (outcome, timing)
     }
 
-    private func runReveal(_ reveal: ConcealLedger.RevealStep, timing: inout Timing) async -> (revealed: [WindowID], allConfirmed: Bool) {
+    private func runReveal(_ reveal: ConcealLedger.RevealStep, generation: Int, timing: inout Timing) async -> (revealed: [WindowID], allConfirmed: Bool) {
         var allConfirmed = true
         var revealedWindows: [WindowID] = []
 
@@ -252,9 +273,13 @@ final class Hiding {
                 stampTransition(allIDs)
                 history.changed(allIDs, concealed: true, at: .now)
                 let confirmed = await setMinimizedConcurrently(reveal.minimizeBeforeUnhide, minimized: true)
+                guard recoveryGeneration == generation else { return (revealedWindows, false) }
                 for id in allIDs { inFlightMinimize[id] = nil }
-                if confirmed.count < allIDs.count { allConfirmed = false }
-                ledger.commitReveal(minimizedBeforeUnhide: confirmed)
+                let unconfirmed = upcomingMin.filter { id, pid in
+                    confirmed[id] == nil && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+                }
+                if !unconfirmed.isEmpty { allConfirmed = false }
+                ledger.commitReveal(minimizedBeforeUnhide: confirmed, pendingMinimizedBeforeUnhide: unconfirmed)
                 timing.minimizedWindows += confirmed.count
             } else {
                 for id in allIDs { inFlightMinimize[id] = nil }
@@ -276,6 +301,7 @@ final class Hiding {
             stampTransition(unhiddenWinIDs)
             history.changed(unhiddenWinIDs, concealed: false, at: .now)
             let confirmedApps = await waitForHiddenState(unhidePIDs, hidden: false)
+            guard recoveryGeneration == generation else { return (revealedWindows, false) }
             let now = ContinuousClock.now
             for pid in unhidePIDs {
                 inFlightUnhide.remove(pid)
@@ -294,6 +320,7 @@ final class Hiding {
             stampTransition(allIDs)
             history.changed(allIDs, concealed: false, at: .now)
             let confirmed = await setMinimizedConcurrently(reveal.unminimizeWindows, minimized: false)
+            guard recoveryGeneration == generation else { return (revealedWindows, false) }
             let now = ContinuousClock.now
             for id in allIDs {
                 inFlightUnminimize.remove(id)
@@ -308,7 +335,7 @@ final class Hiding {
         return (revealedWindows, allConfirmed)
     }
 
-    private func runConceal(_ conceal: ConcealLedger.ConcealStep, timing: inout Timing) async -> Bool {
+    private func runConceal(_ conceal: ConcealLedger.ConcealStep, generation: Int, timing: inout Timing) async -> Bool {
         let hidePIDs = conceal.hideApps
         var minOwners: [WindowID: pid_t] = [:]
         for (pid, ids) in conceal.minimizeWindows {
@@ -340,22 +367,30 @@ final class Hiding {
             : setMinimizedConcurrently(conceal.minimizeWindows, minimized: true)
 
         let (appsDone, minDone) = await (confirmedApps, confirmedMin)
+        guard recoveryGeneration == generation else { return false }
         inFlightHide.subtract(hidePIDs)
         for id in minIDs { inFlightMinimize[id] = nil }
 
-        ledger.commitConceal(hiddenApps: appsDone, minimizedWindows: minDone)
+        // Keep sent-but-unconfirmed hides and minimizes pending in the ledger so Kosmos still
+        // owns them when a stalled app catches up, and keeps them in the recovery record.
+        let failedApps = Set(hidePIDs).subtracting(appsDone).filter {
+            NSRunningApplication(processIdentifier: $0)?.isTerminated == false
+        }
+        let failedMinOwners = minOwners.filter { id, pid in
+            minDone[id] == nil && NSRunningApplication(processIdentifier: pid)?.isTerminated == false
+        }
+        ledger.commitConceal(hiddenApps: appsDone, minimizedWindows: minDone,
+                             pendingHiddenApps: failedApps, pendingMinimizedWindows: failedMinOwners)
         timing.hiddenApps += appsDone.count
         timing.minimizedWindows += minDone.count
 
-        let failedApps = Set(hidePIDs).subtracting(appsDone)
-        let failedMin = Set(minIDs).subtracting(minDone.keys)
         if !failedApps.isEmpty {
-            hidingLog.notice("hide not confirmed for pids \(failedApps.sorted(), privacy: .public)")
+            hidingLog.notice("hide pending (unconfirmed in 500 ms) for pids \(failedApps.sorted(), privacy: .public)")
         }
-        if !failedMin.isEmpty {
-            hidingLog.notice("minimize not confirmed for windows \(failedMin.sorted(), privacy: .public)")
+        if !failedMinOwners.isEmpty {
+            hidingLog.notice("minimize pending (unconfirmed in 600 ms) for windows \(failedMinOwners.keys.sorted(), privacy: .public)")
         }
-        return failedApps.isEmpty && failedMin.isEmpty
+        return failedApps.isEmpty && failedMinOwners.isEmpty
     }
 
     private func setMinimizedConcurrently(_ byPID: [pid_t: [WindowID]], minimized: Bool) async -> [WindowID: pid_t] {
@@ -418,6 +453,8 @@ final class Hiding {
 
     @discardableResult
     func recoverNow() -> Recovery.Outcome {
+        recoveryGeneration += 1
+        let dropped = queue
         queue.removeAll()
         let outcome = Recovery.run(file: record)
         hidingLog.notice("recovery: \(String(describing: outcome), privacy: .public)")
@@ -427,6 +464,7 @@ final class Hiding {
         inFlightMinimize.removeAll()
         inFlightUnminimize.removeAll()
         reloadLedgerFromRecord()
+        for job in dropped { job.done(.cancelled, Timing()) }
         return outcome
     }
 
@@ -472,13 +510,13 @@ final class Hiding {
         ledger = ConcealLedger(hiddenApps: apps, minimizedOwners: mins)
     }
 
-    /// Single owner for computing and publishing the recovery record: always includes both
-    /// confirmed ledger entries and any hides or minimizes currently in flight.
+    /// Single owner for computing and publishing the recovery record: always includes confirmed,
+    /// pending unconfirmed, and in-flight hides and minimizes.
     private func publishCurrentRecord() -> Bool {
         if windowServer == nil { windowServer = ProcessIdentity.windowServer() }
         guard let ws = windowServer else { return false }
-        let hiddenApps = ledger.hiddenApps.union(inFlightHide)
-        let minimizedOwners = ledger.minimizedOwners.merging(inFlightMinimize) { _, inFlight in inFlight }
+        let hiddenApps = ledger.recordHiddenApps.union(inFlightHide)
+        let minimizedOwners = ledger.recordMinimizedOwners.merging(inFlightMinimize) { _, inFlight in inFlight }
         let apps = hiddenApps.sorted().compactMap { ProcessIdentity.of($0) }
         let wins = minimizedOwners.sorted(by: { $0.key < $1.key }).compactMap { id, pid in
             ProcessIdentity.of(pid).map { RecoveryRecord.MinimizedWindow(id: id, owner: $0) }

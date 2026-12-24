@@ -729,24 +729,6 @@ public struct Session: Sendable {
         return plan
     }
 
-    /// The windows on screen that a batch's reveal takes in, as the one
-    /// move-node-to-workspace --focus-follows-window moves or a followed rule window. Each that
-    /// does not slide would land at its tile while the batch waits for the revealed windows'
-    /// writes, so a batch of its own conceals it first. One that
-    /// `display` does not show on its workspace's display is left out: concealed, it keeps the
-    /// ordinary Space of the display it leaves, and whether its reveal shows it on the other is
-    /// open (docs/hiding.md). `concealed`: Hiding has or is sending the window's conceal.
-    public func entering(show: [WindowID], hide: [WindowID], frames: some Collection<WindowID>,
-                         concealed: (WindowID) -> Bool, display: (WindowID) -> DisplayID?) -> [WindowID] {
-        let revealed = Set(show.filter(concealed).compactMap { home[$0] })
-        guard !revealed.isEmpty else { return [] }
-        return frames.filter { id in
-            guard let name = home[id], revealed.contains(name), !hide.contains(id), !concealed(id), isVisible(id)
-            else { return false }
-            return display(id) == monitor(of: name).id
-        }
-    }
-
     public var shownFloatingWindows: [WindowID] { shownWorkspaces.flatMap { workspaces[$0]!.floating } }
 
     /// Targets for the shown workspaces' floating windows on a display showing another workspace

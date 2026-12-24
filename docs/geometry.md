@@ -285,22 +285,14 @@
   fails, has none of its windows managed, where before it was managed without
   notifications. None has been seen; the log after the launch retries names the failing
   step.
-- Slides (`Slides.swift`, `KosmosCore/Slide.swift`), on unless the config sets
-  `animations = false` ([config.md](config.md)), match Omarchy: a window a relayout moves
-  slides to its frame over 0.38 s along easeOutQuint, cubic-bezier(0.23, 1, 0.32, 1), and a
-  window opened after launch onto a shown workspace pops in from 87% of its size about its
-  center and alpha 0 over 0.41 s, while its app has not ordered it in yet. Switches and
-  closes do not animate. A window a switch reveals with a new frame slides from its old
-  tile, as Hyprland's do ([hiding.md](hiding.md)). The windows that slide are a plan's
-  writes to windows on screen on a shown workspace and to windows its switch reveals, other
-  than one the user holds or presses on, of an app whose worker is not backed off, from and
-  to displays that hold no native fullscreen window or hold the key window on their desktop
-  Space. A hidden workspace, a drag's own writes, the 100 ms retry and floating windows
-  brought home jump, and so does a backed off app's window, whose write waits for the app
-  while its transform would hold it where it showed.
-  So does a window of a shown workspace that a batch not yet done conceals, sent or still
-  waiting for writes, as after a switch away and straight back, since its slide's Space
-  would show it above the desktop while that batch conceals it ([hiding.md](hiding.md)).
+- Slides were removed when macOS 27.3 disabled private bridged Space transforms
+  ([hiding.md](hiding.md)). Window relayouts and workspace switches now jump directly to
+  their target frames, and `animations` in config defaults to `false` (setting
+  `animations = true` shows a status-menu note that slide animations are unavailable).
+  The previous slide design (`Slides.swift`, `KosmosCore/Slide.swift`) eased relayouts over
+  0.38 s along easeOutQuint, cubic-bezier(0.23, 1, 0.32, 1), and popped new windows in from
+  87% of their size about their center and alpha 0 over 0.41 s, using a bridged Space pool
+  at level 1:
   - The window joins a Space of a pool, shown in place at level 1, one above the desktop
     Space's, and keeps its ordinary Space. Its frame goes through the ledger and its worker
     once, as any write. The Space's transform shows it where it showed, then eases to its

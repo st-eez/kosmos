@@ -1,4 +1,5 @@
 import AppKit
+import CKosmos
 import KosmosCore
 import KosmosIPC
 import os
@@ -195,21 +196,32 @@ extension Controller {
         if peeking.revealedWindow == peek.window { peeking.revealedWindow = nil }
         if conceal {
             let batch = order.addSent(hide: [peek.window])
-            hiding.apply { [weak self] result, _ in
-                guard let self else { return }
-                self.sendWrites(self.order.done(batch.number))
-                self.sendReadyBatches()
-                switch result {
-                case .confirmed: break
-                case .revealedOnly:
-                    controllerLog.error("guardian not ready: \(peek.window) was not concealed again after its peek")
-                    self.needsResync = true
-                case .partial:
-                    controllerLog.notice("the conceal after a peek of \(peek.window) was partially unconfirmed")
-                    self.needsResync = true
+            hiding.apply(
+                beforeConceal: { [weak self] resume in
+                    guard let self, let pid = self.pid(of: peek.window), kosmos_front_pid() == pid else {
+                        return resume(true)
+                    }
+                    self.requestFocus(self.session.intent) { resume(true) }
+                },
+                done: { [weak self] result, _ in
+                    guard let self else { return }
+                    self.sendWrites(self.order.done(batch.number))
+                    self.sendReadyBatches()
+                    switch result {
+                    case .confirmed: break
+                    case .revealedOnly:
+                        controllerLog.error("guardian not ready: \(peek.window) was not concealed again after its peek")
+                        self.needsResync = true
+                    case .partial:
+                        controllerLog.notice("the conceal after a peek of \(peek.window) was partially unconfirmed")
+                        self.needsResync = true
+                    case .cancelled:
+                        controllerLog.notice("the conceal after a peek of \(peek.window) was cancelled by recovery")
+                        self.needsResync = true
+                    }
+                    self.logPeek(peek, outcome, ended: ended, concealed: result)
                 }
-                self.logPeek(peek, outcome, ended: ended, concealed: result)
-            }
+            )
         }
         // A deselected tab's goes to the tab selected in its place (peekTabReplaced).
         if let back, outcome != .replaced { writeFrames([peek.window: back]) }
@@ -238,6 +250,7 @@ extension Controller {
         case nil: ""
         case .partial?: "; the conceal was partially unconfirmed"
         case .revealedOnly?: "; not concealed again, as no guardian is ready"
+        case .cancelled?: "; not concealed again, cancelled by recovery"
         case .confirmed?: String(format: "; concealed again in %.3f ms", (ContinuousClock.now - ended).milliseconds)
         }
         controllerLog.notice("""

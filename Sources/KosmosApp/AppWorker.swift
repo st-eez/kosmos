@@ -140,6 +140,9 @@ actor AppWorker {
     }
 
     func stop() {
+        shuttingDown = true
+        started = false
+        queuedWrites = [:]
         if let observer { CFRunLoopRemoveSource(observerLoop.runLoop, AXObserverGetRunLoopSource(observer), .defaultMode) }
         if let askTimer { CFRunLoopTimerInvalidate(askTimer) }
         observer = nil
@@ -283,7 +286,7 @@ actor AppWorker {
         executor.perform {
             self.assumeIsolated { worker in
                 defer { done() }
-                guard request.workerStarts(isCurrent: isCurrent()) else { return }
+                guard !worker.shuttingDown, request.workerStarts(isCurrent: isCurrent()) else { return }
                 let focused = worker.focusedWindow()
                 if focused == nil { worker.logUnanswered(id) }
                 guard request.workerRead(isCurrent: isCurrent(), focused: focused, target: id),
@@ -314,6 +317,7 @@ actor AppWorker {
                                          raised: @escaping @Sendable (ContinuousClock.Instant) -> Void) {
         executor.perform {
             self.assumeIsolated { worker in
+                guard !worker.shuttingDown else { return }
                 let focused = worker.focusedWindow()
                 let front = kosmos_front_pid() == worker.pid
                 guard worker.elements[id] != nil,
@@ -342,6 +346,7 @@ actor AppWorker {
         executor.perform {
             self.assumeIsolated { worker in
                 defer { done?() }
+                guard !worker.shuttingDown else { return }
                 let focused: WindowID?? = readFocus ? worker.focusedWindow() : nil
                 if readFocus, focused == nil { worker.logUnanswered(id) }
                 guard isCurrent(), focusGoesAhead(to: id, appIsFront: readFocus, focused: focused) else { return }

@@ -413,8 +413,7 @@ extension Controller {
                 execute(session.follow(target), movePointer: movesPointer(after: .returned(followed: true)))
             } else {
                 controllerLog.notice("\(self.appName(pid), privacy: .public) unhid without user input; re-hiding")
-                requestFocus(session.intent)
-                reconcileHiding()
+                reconcileHiding(focusFirst: true)
             }
         }
     }
@@ -440,8 +439,7 @@ extension Controller {
                     execute(session.follow(id), movePointer: movesPointer(after: .returned(followed: true)))
                 } else {
                     controllerLog.notice("window \(id) unminimized without user input; re-minimizing")
-                    requestFocus(session.intent)
-                    reconcileHiding()
+                    reconcileHiding(focusFirst: true)
                 }
                 return
             }

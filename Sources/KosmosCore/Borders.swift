@@ -63,18 +63,12 @@ public struct Border: Equatable, Sendable {
     public var displayFrame: CGRect
     /// The ring cut to its display, so no border shows on a display the window is not on.
     public var frame: CGRect
-    /// While the window slides, each other display the slide can still show it on
-    /// (docs/borders.md).
-    public var slideDisplays: [Monitor]
 
-    /// `radius` is how much WindowServer rounds the window's corners, and `path`, while the
-    /// window slides, holds every frame the slide can still show it at. Nil when the window
+    /// `radius` is how much WindowServer rounds the window's corners. Nil when the window
     /// is on none of `displays`.
-    public init?(around frame: CGRect, radius: CGFloat, width: Double, color: BorderColor, displays: [Monitor],
-                 path: CGRect? = nil) {
+    public init?(around frame: CGRect, radius: CGFloat, width: Double, color: BorderColor, displays: [Monitor]) {
         guard let index = Self.display(holding: frame, of: displays) else { return nil }
         let display = displays[index]
-        slideDisplays = path.map { path in displays.filter { $0.id != display.id && Self.area(of: path, on: $0) > 0 } } ?? []
         lineWidth = CGFloat(width)
         ring = frame.insetBy(dx: -lineWidth, dy: -lineWidth)
         cornerRadius = radius > 0 ? radius + lineWidth : 0
@@ -102,16 +96,10 @@ public struct Border: Equatable, Sendable {
 public struct ShownBorder: Equatable, Sendable {
     public var border: Border
     public var level: Int32
-    public var alpha: Double
-    /// While the target slides, its border window covers its display and each display frame
-    /// moves only the ring's layer, a fourth of the cost of moving the window (docs/borders.md).
-    public var sliding: Bool
 
-    public init(border: Border, level: Int32, alpha: Double, sliding: Bool) {
+    public init(border: Border, level: Int32) {
         self.border = border
         self.level = level
-        self.alpha = alpha
-        self.sliding = sliding
     }
 }
 
@@ -131,17 +119,16 @@ extension Session {
         return bordered
     }
 
-    /// `shown` gives where a window shows, its corner radius and, while it slides, its slide's
-    /// path, or nil for one concealed or ordered out. `flashing` names the windows whose app
-    /// just refused their tile.
+    /// `shown` gives where a window shows and its corner radius, or nil for one concealed or
+    /// ordered out. `flashing` names the windows whose app just refused their tile.
     public func borders(_ settings: BorderSettings, accent: BorderColor, red: BorderColor, flashing: Set<WindowID>,
-                        shown: (WindowID) -> (frame: CGRect, radius: CGFloat, path: CGRect?)?) -> [WindowID: Border] {
+                        shown: (WindowID) -> (frame: CGRect, radius: CGFloat)?) -> [WindowID: Border] {
         var borders: [WindowID: Border] = [:]
         for (window, focused) in bordered {
             guard let color = settings.color(focused: focused, flashing: flashing.contains(window), accent: accent, red: red),
                   let target = shown(window),
                   let border = Border(around: target.frame, radius: target.radius, width: settings.width, color: color,
-                                      displays: monitors, path: target.path) else { continue }
+                                      displays: monitors) else { continue }
             borders[window] = border
         }
         return borders

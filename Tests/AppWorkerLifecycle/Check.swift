@@ -214,5 +214,14 @@ struct Check {
         precondition(refused.isEmpty && fixture.withLock { $0.minimized == false }, "refused setMinimized must not confirm")
         await minWorker.stop()
         print("PASS setMinimized confirms minimize/unminimize and reports unconfirmed failures")
+
+        let afterStop = await minWorker.setMinimized([1], minimized: true)
+        precondition(afterStop.isEmpty, "setMinimized after stop must return promptly without confirming")
+        let focusDone = Mutex(false)
+        minWorker.focusPublicly(1, readFocus: false, isCurrent: { true }, performing: { _ in }, forgetRecord: { _ in }, done: {
+            focusDone.withLock { $0 = true }
+        })
+        try await eventually { focusDone.withLock { $0 } }
+        print("PASS setMinimized and focusPublicly complete promptly after worker.stop()")
     }
 }

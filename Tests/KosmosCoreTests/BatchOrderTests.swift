@@ -109,29 +109,25 @@ private func write(_ frame: CGRect) -> BatchOrder.Write { (.frame(frame), frame)
     #expect(released[1]?.target == a)
 }
 
-@Test func aWindowEnteringARevealedWorkspaceIsConcealedFirstAndRevealedWithIt() throws {
+@Test func waitingShowAndWaitingHideReportOnlyUnsentBatches() {
     var order = BatchOrder()
-    // Window 9, moved on screen into workspace 2, is revealed with 2's window 3.
-    let batches = order.add(show: [3], hide: [1], entering: [9])
-    try #require(batches.count == 2)
-    let (conceal, reveal) = (batches[0], batches[1])
-    #expect(conceal.show.isEmpty && conceal.hide == [9])
-    #expect(reveal.show == [3, 9] && reveal.hide == [1])
-    #expect(order.lastNumber == reveal.number)
-    let now = order.write([3: write(a), 9: write(moved), 1: write(a)])
-    #expect(now.keys.sorted() == [3])
-    var ready = order.ready { $0 == 3 }
-    #expect(ready == [conceal])
-    #expect(order.next == reveal)
-    // 9's write waits for its conceal, and the reveal for 9's write.
-    ready = order.ready { _ in false }
-    #expect(ready.isEmpty)
-    var released = order.done(conceal.number)
-    #expect(released.keys.sorted() == [9])
-    ready = order.ready { _ in false }
-    #expect(ready == [reveal])
-    released = order.done(reveal.number)
-    #expect(released[1]?.target == a)
+    let first = order.add(show: [2], hide: [1])
+    let second = order.add(show: [3], hide: [1, 4])
+    #expect(order.waitingShow == [2, 3])
+    #expect(order.waitingHide == [1, 4])
+
+    // First batch is ready (window 2 landed), second waits for window 3's write.
+    let ready = order.ready { $0 == 3 }
+    #expect(ready == [first])
+    #expect(order.next == second)
+    #expect(order.waitingShow == [3])
+    // Window 1 is already in the sent first batch, so only window 4 waits for the second batch.
+    #expect(order.waitingHide == [4])
+
+    _ = order.done(first.number)
+    #expect(order.ready { _ in false } == [second])
+    #expect(order.waitingShow.isEmpty)
+    #expect(order.waitingHide.isEmpty)
 }
 
 @Test func aWindowCountsAsConcealedFromItsBatchsAddToItsEnd() {
@@ -145,15 +141,6 @@ private func write(_ frame: CGRect) -> BatchOrder.Write { (.frame(frame), frame)
     #expect(order.conceals(2))
     _ = order.done(waiting.number)
     #expect(!order.conceals(2))
-}
-
-@Test func aSwitchWithNoWindowEnteringIsOneBatchAndAnEnteringWindowShownAlreadyIsNotShownTwice() {
-    var order = BatchOrder()
-    #expect(order.add(show: [3], hide: [1], entering: []).map(\.show) == [[3]])
-    #expect(order.add(show: [], hide: [], entering: []).isEmpty)
-    let batches = order.add(show: [3, 9], hide: [], entering: [9])
-    #expect(batches.map(\.show) == [[], [3, 9]])
-    #expect(batches.map(\.hide) == [[9], []])
 }
 
 @Test func theFirstBatchWaitingIsCheckedAgainWhenItsFirstWriteStillLandingEnds() {

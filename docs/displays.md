@@ -75,8 +75,10 @@
     then takes its tile. A floating window comes to
     the display that shows it at the floating check after the switch, as any floating
     window does (below).
-  - While no display shows it, its windows stay drawn under the desktop
-    ([hiding.md](hiding.md)), so agents can capture and click them with no peek.
+  - While no display shows `agent`, its windows are concealed through hybrid hiding
+    (whole-app `hide()` or `AXMinimized`, [hiding.md](hiding.md)). Agents capture or
+    interact with concealed windows through `kosmos peek <id> -- <command>`, or target a
+    free shown non-focused display where windows remain visible without a peek.
   - Agents' windows reach a workspace out of the user's way (`Session.agentTarget`):
     preferring a shown workspace on a non-focused, non-fullscreen display (empty first, then
     fewest windows), and falling back to the hidden `agent` workspace when every other
