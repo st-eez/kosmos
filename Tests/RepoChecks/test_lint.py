@@ -49,6 +49,7 @@ class RepoLintTests(unittest.TestCase):
             "Sources/KosmosCore/Bad2.swift": "import struct Foundation.Date\n",
             "Sources/KosmosCore/Bad3.swift": "internal import KosmosSkyLight\n",
             "Sources/KosmosCore/Bad4.swift": "import `Foundation`\n",
+            "Sources/KosmosCore/Bad5.swift": "#if os(macOS)\nimport AppKit\n#endif\n",
             "Sources/KosmosCore/Good.swift": (
                 "import CoreGraphics\n"
                 "// import AppKit\n"
@@ -58,7 +59,7 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 4, findings)
+            self.assertEqual(len(findings), 5, findings)
             self.assertTrue(all("kosmos/core-layer" in f for f in findings))
 
     def test_ipc_rejects_qualified_foundation_and_accepts_darwin(self) -> None:
@@ -84,30 +85,49 @@ class RepoLintTests(unittest.TestCase):
     def test_hiding_owner_multiline_regex_and_string_safety(self) -> None:
         tmp, root, files, owned = self.make_repo({
             "Sources/KosmosApp/Controller.swift": (
-                "func f() {\n"
+                "func f() -> Bool {\n"
                 '    let example = "app.hide()"\n'
                 '    let raw = #"app.unhide()"#\n'
                 '    let ml = """\napp.hide()\n"""\n'
                 "    let regexOnly = #/app.hide()/#\n"
                 '    let quoteRegex = #/"/#\n'
                 "    /* nested /* app.hide() */ comment */\n"
-                "    _ = app.hide()\n"
+                "    let real = app.hide()\n"
+                "    return real\n"
                 "}\n"
             ),
+            "Sources/KosmosApp/CondUnhide.swift": (
+                "#if os(macOS)\n"
+                "func u() -> Bool {\n"
+                "    let hidden = app.unhide()\n"
+                "    return hidden\n"
+                "}\n"
+                "#endif\n"
+            ),
             "Sources/KosmosApp/Multiline.swift": (
-                "func g() {\n"
-                "    AXUIElementSetAttributeValue(\n"
+                "func g() -> Int32 {\n"
+                "    let result = AXUIElementSetAttributeValue(\n"
                 "        element,\n"
                 "        kAXMinimizedAttribute as CFString,\n"
+                "        kCFBooleanTrue\n"
+                "    )\n"
+                "    return result\n"
+                "}\n"
+            ),
+            "Sources/KosmosApp/QualifiedAX.swift": (
+                "func q() {\n"
+                "    _ = ApplicationServices.AXUIElementSetAttributeValue(\n"
+                "        element,\n"
+                "        ApplicationServices.kAXMinimizedAttribute as CFString,\n"
                 "        kCFBooleanTrue\n"
                 "    )\n"
                 "}\n"
             ),
             "Sources/KosmosApp/Interp.swift": 'func h() { _ = "\\(app.unhide())" }\n',
-            "Sources/KosmosApp/Hiding.swift": "func ok1() { _ = app.hide() }\n",
+            "Sources/KosmosApp/Hiding.swift": "func ok1() { let _ = app.hide() }\n",
             "Sources/KosmosApp/AppWorker.swift": (
                 "func ok2() {\n"
-                "    AXUIElementSetAttributeValue(\n"
+                "    _ = AXUIElementSetAttributeValue(\n"
                 "        el, kAXMinimizedAttribute as CFString, kCFBooleanTrue\n"
                 "    )\n"
                 "}\n"
@@ -116,12 +136,11 @@ class RepoLintTests(unittest.TestCase):
         })
         with tmp:
             findings = LINT.check_repo(root, files, owned)
-            self.assertEqual(len(findings), 3, findings)
+            self.assertEqual(len(findings), 5, findings)
             self.assertTrue(all("kosmos/hiding-owner" in f for f in findings))
             joined = "\n".join(findings)
-            self.assertIn("Controller.swift", joined)
-            self.assertIn("Multiline.swift", joined)
-            self.assertIn("Interp.swift", joined)
+            for name in ("Controller.swift", "CondUnhide.swift", "Multiline.swift", "QualifiedAX.swift", "Interp.swift"):
+                self.assertIn(name, joined)
 
     def test_source_inventory_uses_exact_swiftpm_sources_and_script_inputs(self) -> None:
         real_owned = LINT.declared_package_files(ROOT)

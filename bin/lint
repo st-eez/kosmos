@@ -2,6 +2,7 @@
 """Deterministic repository rule checks for Kosmos (inspired by Argos's bin/lint)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -59,186 +60,61 @@ SUPPRESSION_RE = re.compile(r"\b(?:swiftlint:disable|periphery:ignore)\b")
 MARKDOWN_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 CODE_FENCE_RE = re.compile(r"^\s*```")
 
-SOURCE_FILE_RE = re.compile(r'^\(source_file "([^"]+)"')
-IMPORT_DECL_RE = re.compile(r'^\(import_decl\b.*?\bmodule="([^"]+)"')
-RANGE_LINE_RE = re.compile(r'\brange=\[[^:\]]+:(\d+):\d+')
-INHERITS_UNCHECKED_RE = re.compile(r'\binherits="[^"]*@unchecked\b')
-CALL_HIDE_DOT_RE = re.compile(r'^\(unresolved_dot_expr\b.*?\bfield="(hide|unhide)"')
-DECL_REF_NAME_RE = re.compile(r'^\(unresolved_decl_ref_expr\b.*?\bname="([^"]+)"')
+SCANNER_SRC = Path(__file__).resolve().parent / "swift-syntax-scan.swift"
+_SCANNER_BIN: Path | None = None
 
 
 def is_prod_source(rel: str) -> bool:
     return rel.endswith(".swift") and rel.startswith("Sources/") and not rel.startswith(PROBE_PREFIX)
 
 
-def parse_swift_ast_blocks(root: Path, swift_rels: list[str]) -> tuple[dict[str, list[str]], list[str]]:
-    """Parse Swift files using Apple's official swift-frontend -dump-parse and split AST lines by relative path."""
+def ensure_syntax_scanner() -> Path:
+    global _SCANNER_BIN
+    if _SCANNER_BIN is not None and _SCANNER_BIN.is_file():
+        return _SCANNER_BIN
+
+    swiftc = subprocess.check_output(["xcrun", "--find", "swiftc"], text=True).strip()
+    sdk = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
+    host_lib = Path(swiftc).resolve().parent.parent / "lib" / "swift" / "host"
+    src_bytes = SCANNER_SRC.read_bytes()
+    key = hashlib.sha256(src_bytes + b"\0" + str(host_lib).encode("utf-8") + b"\0" + sdk.encode("utf-8")).hexdigest()[:16]
+
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "kosmos"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    binary = cache_root / f"swift-syntax-scan-{key}"
+
+    if not binary.is_file():
+        tmp = cache_root / f"swift-syntax-scan-{key}.{os.getpid()}"
+        cmd = [
+            swiftc,
+            "-O",
+            "-swift-version", "6",
+            "-warnings-as-errors",
+            "-sdk", sdk,
+            "-parse-as-library",
+            "-I", str(host_lib),
+            "-L", str(host_lib),
+            "-Xlinker", "-rpath", "-Xlinker", str(host_lib),
+            "-lSwiftParser",
+            "-lSwiftSyntax",
+            str(SCANNER_SRC),
+            "-o", str(tmp),
+        ]
+        subprocess.run(cmd, check=True)
+        os.replace(tmp, binary)
+
+    _SCANNER_BIN = binary
+    return binary
+
+
+def scan_swift_files(root: Path, swift_rels: list[str]) -> dict[str, dict]:
     if not swift_rels:
-        return {}, []
-
-    blocks: dict[str, list[str]] = {}
-    errors: list[str] = []
-
-    main_files = [r for r in swift_rels if Path(r).name == "main.swift"]
-    lib_files = [r for r in swift_rels if Path(r).name != "main.swift"]
-
-    batches: list[tuple[list[str], bool]] = []
-    if lib_files:
-        batches.append((lib_files, True))
-    for mf in main_files:
-        batches.append(([mf], False))
-
-    for batch, as_library in batches:
-        cmd = ["xcrun", "swift-frontend", "-dump-parse", "-swift-version", "6"]
-        if as_library:
-            cmd.append("-parse-as-library")
-        for rel in batch:
-            cmd += ["-primary-file", rel]
-        proc = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if proc.returncode != 0:
-            msg = proc.stderr.strip().splitlines()
-            summary = msg[0] if msg else "swift-frontend -dump-parse failed"
-            errors.append(f"{batch[0]}:1 kosmos/swift-parse: {summary}")
-            continue
-
-        cur: str | None = None
-        normalized = proc.stdout.replace(')(source_file "', ')\n(source_file "')
-        for line in normalized.splitlines():
-            m = SOURCE_FILE_RE.match(line)
-            if m:
-                path_str = m.group(1)
-                candidate = Path(path_str) if Path(path_str).is_absolute() else (root / path_str)
-                try:
-                    cur = candidate.resolve().relative_to(root.resolve()).as_posix()
-                except ValueError:
-                    cur = path_str
-                blocks[cur] = [line]
-            elif cur is not None:
-                blocks[cur].append(line)
-
-    return blocks, errors
-
-
-def check_swift_ast(rel: str, ast_lines: list[str], prod: bool) -> list[str]:
-    """Walk swift-frontend -dump-parse AST lines for one file and return lint findings."""
-    findings: list[str] = []
-    seen: set[tuple[str, int, str]] = set()
-
-    def add(rule: str, lineno: int, msg: str) -> None:
-        key = (rule, lineno, msg)
-        if key not in seen:
-            seen.add(key)
-            findings.append(f"{rel}:{lineno} {rule}: {msg}")
-
-    # Track enclosing range line numbers by AST indentation depth.
-    depth_line: list[tuple[int, int]] = [(0, 1)]
-    skip_until_indent: int | None = None
-
-    n = len(ast_lines)
-    i = 0
-    while i < n:
-        raw = ast_lines[i]
-        stripped = raw.lstrip(" ")
-        indent = len(raw) - len(stripped)
-
-        if skip_until_indent is not None:
-            if indent > skip_until_indent:
-                i += 1
-                continue
-            skip_until_indent = None
-
-        # Skip duplicated processed_init subtrees (interpolations are already inspected in original_init).
-        if stripped.startswith("(processed_init="):
-            skip_until_indent = indent
-            i += 1
-            continue
-
-        while depth_line and depth_line[-1][0] >= indent:
-            depth_line.pop()
-        rm = RANGE_LINE_RE.search(stripped)
-        cur_line = int(rm.group(1)) if rm else (depth_line[-1][1] if depth_line else 1)
-        depth_line.append((indent, cur_line))
-
-        # 1. Import declarations (handles backticks, @preconcurrency, access modifiers, kind imports).
-        im = IMPORT_DECL_RE.match(stripped)
-        if im:
-            root_mod = im.group(1).split(".", 1)[0]
-            if rel.startswith("Sources/KosmosCore/") and root_mod in CORE_FORBIDDEN_IMPORTS:
-                add("kosmos/core-layer", cur_line, f"KosmosCore must stay pure and cannot import {root_mod}.")
-            if (rel.startswith("Sources/KosmosIPC/") or rel.startswith("Sources/kosmos/")) and root_mod in IPC_FORBIDDEN_IMPORTS:
-                add(
-                    "kosmos/ipc-no-foundation",
-                    cur_line,
-                    f"{rel.split('/')[1]} must stay fast to launch and cannot import {root_mod}.",
-                )
-            if root_mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIX):
-                add("kosmos/private-api-boundary", cur_line, "CKosmosSweep is restricted to kosmos-probe.")
-
-        # 2. @unchecked Sendable (including module-qualified @unchecked Swift.Sendable and extensions).
-        if prod and rel not in UNCHECKED_SENDABLE_ALLOWLIST and INHERITS_UNCHECKED_RE.search(stripped):
-            add(
-                "kosmos/unchecked-sendable",
-                cur_line,
-                "new @unchecked Sendable conformance outside the allowlist. Prefer actor isolation, Mutex, or Atomic.",
-            )
-
-        # 3. Hiding owner: direct zero-arg .hide() / .unhide() and AXUIElementSetAttributeValue(..., kAXMinimizedAttribute, ...).
-        if prod and rel not in HIDING_OWNERS and not rel.startswith(HIDING_OWNER_PREFIXES):
-            if stripped.startswith("(call_expr "):
-                call_indent = indent
-                call_line = cur_line
-                # Collect direct children of this call_expr.
-                callee_line: str | None = None
-                callee_indent: int | None = None
-                arg_list_start: int | None = None
-                arg_list_indent: int | None = None
-                j = i + 1
-                while j < n:
-                    s = ast_lines[j].lstrip(" ")
-                    ind = len(ast_lines[j]) - len(s)
-                    if ind <= call_indent:
-                        break
-                    if callee_indent is None:
-                        callee_indent = ind
-                        callee_line = s
-                    elif ind == callee_indent and s.startswith("(argument_list"):
-                        arg_list_start = j
-                        arg_list_indent = ind
-                        break
-                    j += 1
-
-                if callee_line and arg_list_start is not None and arg_list_indent is not None:
-                    # Zero-arg `.hide()` or `.unhide()` has `(argument_list)` with no child arguments.
-                    arg_line_text = ast_lines[arg_list_start].lstrip(" ")
-                    has_args = not arg_line_text.startswith("(argument_list)")
-                    if not has_args and CALL_HIDE_DOT_RE.match(callee_line):
-                        add(
-                            "kosmos/hiding-owner",
-                            call_line,
-                            "hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only.",
-                        )
-                    dm = DECL_REF_NAME_RE.match(callee_line)
-                    if dm and dm.group(1) == "AXUIElementSetAttributeValue":
-                        # Scan argument_list subtree for kAXMinimizedAttribute reference.
-                        k = arg_list_start + 1
-                        while k < n:
-                            ks = ast_lines[k].lstrip(" ")
-                            kind = len(ast_lines[k]) - len(ks)
-                            if kind <= arg_list_indent:
-                                break
-                            km = DECL_REF_NAME_RE.match(ks)
-                            if km and km.group(1) == "kAXMinimizedAttribute":
-                                add(
-                                    "kosmos/hiding-owner",
-                                    call_line,
-                                    "hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only.",
-                                )
-                                break
-                            k += 1
-
-        i += 1
-
-    return findings
+        return {}
+    scanner = ensure_syntax_scanner()
+    abs_to_rel = {str((root / rel).resolve()): rel for rel in swift_rels}
+    raw = subprocess.check_output([str(scanner), *abs_to_rel.keys()], text=True)
+    parsed = json.loads(raw)
+    return {abs_to_rel[k]: v for k, v in parsed.items() if k in abs_to_rel}
 
 
 def declared_package_files(root: Path) -> set[str]:
@@ -283,7 +159,7 @@ def check_repo(root: Path, files: list[str] | None = None, owned_files: set[str]
         owned_files = declared_package_files(root)
 
     swift_or_c_exts = (".swift", ".m", ".c", ".h")
-    swift_files_to_parse: list[str] = []
+    swift_files_to_scan: list[str] = []
 
     for rel in sorted(files):
         full = root / rel
@@ -320,14 +196,44 @@ def check_repo(root: Path, files: list[str] | None = None, owned_files: set[str]
                 )
 
         if rel.startswith("Sources/"):
-            swift_files_to_parse.append(rel)
+            swift_files_to_scan.append(rel)
 
-    # 4. Syntax-exact AST checks via swift-frontend -dump-parse.
-    ast_blocks, parse_errors = parse_swift_ast_blocks(root, swift_files_to_parse)
-    findings.extend(parse_errors)
-    for rel in swift_files_to_parse:
-        if rel in ast_blocks:
-            findings.extend(check_swift_ast(rel, ast_blocks[rel], prod=is_prod_source(rel)))
+    # 4. Source-accurate SwiftSyntax checks via SwiftParser + SwiftSyntax.
+    scanned = scan_swift_files(root, swift_files_to_scan)
+    for rel in swift_files_to_scan:
+        info = scanned.get(rel)
+        if not info:
+            continue
+        prod = is_prod_source(rel)
+
+        for imp in info["imports"]:
+            root_mod = imp["module"]
+            lineno = imp["line"]
+            if rel.startswith("Sources/KosmosCore/") and root_mod in CORE_FORBIDDEN_IMPORTS:
+                findings.append(
+                    f"{rel}:{lineno} kosmos/core-layer: KosmosCore must stay pure and cannot import {root_mod}."
+                )
+            if (rel.startswith("Sources/KosmosIPC/") or rel.startswith("Sources/kosmos/")) and root_mod in IPC_FORBIDDEN_IMPORTS:
+                findings.append(
+                    f"{rel}:{lineno} kosmos/ipc-no-foundation: {rel.split('/')[1]} must stay fast to launch and cannot import {root_mod}."
+                )
+            if root_mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIX):
+                findings.append(
+                    f"{rel}:{lineno} kosmos/private-api-boundary: CKosmosSweep is restricted to kosmos-probe."
+                )
+
+        if prod and rel not in UNCHECKED_SENDABLE_ALLOWLIST:
+            for lineno in info["uncheckedSendable"]:
+                findings.append(
+                    f"{rel}:{lineno} kosmos/unchecked-sendable: new @unchecked Sendable conformance outside the allowlist. "
+                    "Prefer actor isolation, Mutex, or Atomic."
+                )
+
+        if prod and rel not in HIDING_OWNERS and not rel.startswith(HIDING_OWNER_PREFIXES):
+            for lineno in sorted(set(info["hideCalls"] + info["axMinimizeWrites"])):
+                findings.append(
+                    f"{rel}:{lineno} kosmos/hiding-owner: hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only."
+                )
 
     # 5. Doc link integrity across root guidance and docs/.
     doc_files = [
