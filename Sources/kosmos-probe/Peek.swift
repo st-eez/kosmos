@@ -1,5 +1,5 @@
 // Whether a concealed window can show on its display without the user seeing it, long enough
-// for a screenshot of it to be current, then go back into the holding Space (docs/hiding.md).
+// for a screenshot of it to be current, then go back into the holding Space (docs/evidence/holding-space.md).
 //
 //   kosmos-probe peek [trials] [variant...] [panel] [chrome|finder|textedit|electron[=<app>]...]
 //                     [workspace=<name>] [cua]
@@ -97,7 +97,7 @@ enum PeekVariant: String, CaseIterable {
     /// Shown in its display's current Space, with no Space of the probe's.
     var ordinary: Bool { self == .plain || self == .corner }
 
-    /// What an app's window runs; the panel settled the others (docs/hiding.md).
+    /// What an app's window runs; the panel settled the others (docs/evidence/holding-space.md).
     static let forApps: [PeekVariant] = [.plain, .corner, .covered, .below]
 }
 
@@ -797,7 +797,7 @@ private struct PeekTrial {
             let start = uptime()
             switch (variant.ordinary, peek) {
             case (true, true):
-                // A window removed from its only Space lands on the active Space (docs/hiding.md).
+                // A window removed from its only Space lands on the active Space (docs/evidence/holding-space.md).
                 if stripped {
                     kosmos_add_windows(ordinary, &ids, 1, true)
                     _ = kosmos_barrier(holding)

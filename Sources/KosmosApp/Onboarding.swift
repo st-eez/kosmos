@@ -37,7 +37,7 @@ final class Onboarding {
     }
 
     /// Only a launch without Accessibility takes the key: a background accessory app does not
-    /// become the front app (docs/focus.md).
+    /// become the front app (docs/focus-paths.md).
     func show(takingKey: Bool) {
         if let closing {
             closing.cancel()

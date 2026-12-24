@@ -288,7 +288,7 @@ private func motion(_ track: Track, refresh: Double) -> [Event] {
     }
     var events: [Event] = []
     // One frame off the window's way between two on it, as when a write lands before the
-    // transform that follows it (docs/geometry.md).
+    // transform that follows it (docs/benchmarks.md).
     let displaced = Set(samples.indices.dropFirst().dropLast().filter { i in
         off(i) > bound && off(i - 1) <= bound && off(i + 1) <= bound
             || misfit(i) > 0.25 && misfit(i - 1) <= 0.1 && misfit(i + 1) <= 0.1

@@ -7,7 +7,7 @@ import os
 
 private let focusLog = Logger(subsystem: "io.github.st-eez.kosmos", category: "focus")
 
-/// Makes windows key off the main thread (docs/overview.md, section 4.2, and docs/focus.md). Each
+/// Makes windows key off the main thread (docs/overview.md, section 4.2, and docs/focus-paths.md). Each
 /// request starts a focus generation and is dropped when a newer one exists as the queue runs it.
 final class FocusQueue: Sendable {
     private let queue = DispatchQueue(label: "kosmos.focus", qos: .userInteractive)
@@ -17,7 +17,7 @@ final class FocusQueue: Sendable {
     /// The private path for a window runs the split model's `FocusStart`, `FocusDecide` and
     /// `WorkerPost` (tla/Kosmos.tla; KosmosCore's KeyRequest). Each side records the echo
     /// through `performing` right before its own call that changes the key window; recording
-    /// at the request failed TLC (docs/focus.md). `underFloating`: a floating window overlaps
+    /// at the request failed TLC (docs/focus-paths.md). `underFloating`: a floating window overlaps
     /// the target's tile. `emptyWorkspace` is the window `.noWindow` keys. `done`, when given,
     /// runs on the main actor after the focus call finishes (or is skipped) so workspace hiding
     /// can run strictly after focus leaves outgoing apps.
@@ -42,7 +42,7 @@ final class FocusQueue: Sendable {
                 case .window(let id):
                     // Inside the front app yabai's focus without a raise keys a tile a floating window
                     // overlaps: 40 of 40 with the window order kept (`kosmos-probe keying 20 in-place`,
-                    // docs/focus.md).
+                    // docs/focus-paths.md).
                     var inPlace: (@Sendable (_ keyWindow: WindowID) -> Bool)?
                     if underFloating {
                         inPlace = { [killSwitch] keyWindow in
@@ -108,7 +108,7 @@ final class FocusQueue: Sendable {
     }
 
     /// No measurement chose the 30 ms, and the log gives each wait to choose it
-    /// (docs/focus.md). A slow app's job finishes on its own.
+    /// (docs/focus-paths.md). A slow app's job finishes on its own.
     private static func wait(for worker: AppWorker?, _ id: WindowID, _ isCurrent: @escaping @Sendable () -> Bool,
                              _ request: KeyRequest, inPlace: (@Sendable (_ keyWindow: WindowID) -> Bool)?,
                              performing: @escaping @Sendable (ContinuousClock.Instant) -> Void,

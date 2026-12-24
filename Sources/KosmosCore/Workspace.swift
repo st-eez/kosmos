@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// Parked windows are minimized, hidden with their app or in native fullscreen, out of the
-/// layout until they return (docs/tree.md).
+/// layout until they return (docs/tree-lifecycle.md).
 struct Workspace: Sendable {
     /// May be empty or hold one window. A root left holding a single container is replaced by
     /// that container.
@@ -16,7 +16,7 @@ struct Workspace: Sendable {
     /// For each window that left the tree to float or park, oldest first.
     var hints: [RestoreHint] = []
     /// The windows a saved layout puts here that Kosmos has not admitted since it launched
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     var pending: [Pending] = []
     /// Counts changes to the tree other than windows leaving, and returning with a fresh
     /// hint. A hint is fresh when no change came after it.
@@ -40,7 +40,7 @@ struct Parked: Sendable {
 }
 
 /// A window of a saved layout until Kosmos admits it, as `SavedLayout.Window` gives it, with
-/// its hint counted on this workspace's edits and its stamp on its clock (docs/tree.md).
+/// its hint counted on this workspace's edits and its stamp on its clock (docs/tree-lifecycle.md).
 struct Pending: Sendable {
     let window: WindowID
     let floating: Bool
@@ -52,7 +52,7 @@ struct Pending: Sendable {
 }
 
 /// Where a window stood when it left the tree, as the windows it stood among, which outlive
-/// the containers around them (docs/tree.md).
+/// the containers around them (docs/tree-lifecycle.md).
 struct RestoreHint: Sendable {
     /// Saved as it is (`SavedLayout`).
     struct Level: Codable, Equatable, Sendable {
@@ -201,7 +201,7 @@ extension Workspace {
         return true
     }
 
-    /// The windows return in the reverse of the order they parked (docs/tree.md). `rect` and
+    /// The windows return in the reverse of the order they parked (docs/tree-lifecycle.md). `rect` and
     /// `gaps` are the ones `frames` gets, for a stale hint.
     mutating func unpark(_ windows: [WindowID], in rect: CGRect, gaps: Gaps) {
         for entry in parked.reversed() where windows.contains(entry.window) {
@@ -228,7 +228,7 @@ extension Workspace {
 
     /// Puts a pending window back as its saved layout had it: at its place in the tree,
     /// floating, or parked with its hint and frame from before fullscreen kept for its return
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     /// `rect` and `gaps` are as for `unpark`. Does nothing when no window of that id is pending
     /// here.
     mutating func admit(_ window: WindowID, parked: Bool, in rect: CGRect, gaps: Gaps) {
@@ -408,7 +408,7 @@ extension Workspace {
     }
 
     /// A return with a stale hint, or none, changes the tree like an insert, and leaves every
-    /// window that had a point with one (docs/tree.md).
+    /// window that had a point with one (docs/tree-lifecycle.md).
     mutating func restore(_ window: WindowID, in rect: CGRect, gaps: Gaps) {
         guard let index = hints.firstIndex(where: { $0.window == window }) else {
             insertAfterMostRecent(window)
@@ -469,7 +469,7 @@ extension Workspace {
     }
 
     /// The tree with each pending window that was tiled back at its place while its hint is
-    /// fresh, so the windows back already have the tiles they had (docs/tree.md).
+    /// fresh, so the windows back already have the tiles they had (docs/tree-lifecycle.md).
     var holdingPending: Workspace {
         var whole = self
         for entry in pending.reversed() where !entry.floating && !entry.parked {

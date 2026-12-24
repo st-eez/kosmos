@@ -18,7 +18,7 @@
     later; when the last missing row leaves without a grant, it closes at once.
   - At a launch without Accessibility the window takes the key. Otherwise it only comes
     to the front, since a background accessory app does not become the front app
-    ([focus.md](focus.md)). When it closes
+    ([focus-paths.md](focus-paths.md)). When it closes
     with the key, the key goes to the window the model has focused, to the empty
     workspace's window if Kosmos had the key before, and otherwise back to the app macOS
     activates next.

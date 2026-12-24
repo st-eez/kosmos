@@ -78,13 +78,20 @@ macOS APIs only, planned deterministically by `ConcealLedger` in `KosmosCore`:
   every 2 s for about 30 s (`Recovery.guardianExit`).
 - **Flicker-free handover across restarts:** `kosmos handover [record version]` arms a quit
   requested within 5 s (`Handover`), which `script/install.sh` sends before `SIGTERM` with
-  `KosmosRecordVersion` from the new build's Info.plist (`script/bundle.sh`). Kosmos refuses
-  and clears any earlier arm when the version differs or the guardian is not ready. An armed
-  quit writes `layout.json` ([tree-lifecycle.md](tree-lifecycle.md)) and exits with concealed
-  apps and minimized windows left in place.
+  `KosmosRecordVersion` from the new build's Info.plist (`script/bundle.sh`; `SIGTERM`
+  arrived 2, 6, and 7 ms after the arm across three installs, checked 2026-09-26).
+  `Handover.arm` clears any earlier arm and refuses on bad arguments, when the given record
+  version differs from `RecoveryRecord.version`, or before Kosmos manages windows (it does
+  not check guardian readiness). Guardian readiness is checked at quit
+  (`Handover.handsOver(at:guardianReady:)`): an armed quit hands over only while the
+  guardian is still ready (writing `layout.json`, [tree-lifecycle.md](tree-lifecycle.md),
+  and exiting with concealed apps and minimized windows left in place); otherwise quit runs
+  recovery.
 - **Guardian grace and adoption:** After Kosmos exits leaving a record, the old guardian
   waits up to 5 s (polling the lock file every 50 ms) for the new Kosmos to name itself by
-  pid and start time once its own guardian reports ready. On startup (`Controller.adopt`),
+  pid and start time once its own guardian reports ready (across three handover installs,
+  the old guardian saw the new Kosmos named 371, 903, and 901 ms after the old one exited,
+  checked 2026-09-26). On startup (`Controller.adopt`),
   the new Kosmos waits up to 1 s for its guardian, restores `layout.json`, adopts live
   recorded apps and minimized windows without unhiding them, and reconciles any unadmitted
   item within 5 s. [tla/Handover.tla](../tla/Handover.tla) models the handover protocol
@@ -112,8 +119,10 @@ implemented in `Peeks` (`KosmosCore`) and `Controller+Peek.swift`:
   reveals it via `unhide()` or unminimize while keeping any sibling hidden windows of the
   same app minimized. Its change events remain ignored as a concealed window's
   ([geometry.md](geometry.md)) and `FrameLedger` tracks both writes as Kosmos's own;
-- waits 160 ms (`Peeks.settle`) for the app to draw, then lets the command run (up to the
-  10 s `Peeks.timeout`). Because a peek keeps only one column of points on screen, it
+- waits 160 ms (`Peeks.settle`, above the 74 to 118 ms medians and 156 ms maximum measured
+  by `kosmos-probe peek`, checked 2026-10-05) for the app to draw, then lets the command run
+  (up to the 10 s `Peeks.timeout`, over twenty times `CuaDriver`'s 458 ms `get_window_state`,
+  checked 2026-10-05). Because a peek keeps only one column of points on screen, it
   supports captures only; pixel clicks require a shown workspace;
 - when the command finishes or ends early (due to a workspace switch showing it, display
   relayout/reload/profile/wake, close, deselected tab, lock, sleep, display change, quit,

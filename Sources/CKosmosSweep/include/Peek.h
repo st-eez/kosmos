@@ -1,5 +1,5 @@
 // Bridged Space reads and a shape write for the peek probe (kosmos-probe/Peek.swift,
-// docs/hiding.md). Probe-only, so they stay out of the app.
+// docs/evidence/holding-space.md). Probe-only, so they stay out of the app.
 #pragma once
 
 #include <CoreGraphics/CoreGraphics.h>

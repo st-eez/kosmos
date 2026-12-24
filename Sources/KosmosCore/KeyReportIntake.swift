@@ -59,7 +59,7 @@ public struct KeyReportIntake: Sendable {
         public var workspace: (WindowID) -> String?
         public var isShown: (String) -> Bool
         public var isParked: (WindowID) -> Bool
-        /// Parked as closed and kept by its app (docs/tree.md).
+        /// Parked as closed and kept by its app (docs/tree-lifecycle.md).
         public var closedByApp: (WindowID) -> Bool
         /// Whether Hiding held the window concealed at the stamp (docs/focus.md).
         public var wasConcealed: (WindowID, ContinuousClock.Instant) -> Bool
@@ -121,7 +121,7 @@ public struct KeyReportIntake: Sendable {
     }
 
     /// How long a report waits to learn whether the key window before it left: WindowServer
-    /// ordered a hidden app's window out 17 ms after the hide (docs/tree.md), and the live
+    /// ordered a hidden app's window out 17 ms after the hide (docs/tree-lifecycle.md), and the live
     /// log's departures came 2 to 70 ms after the held report (docs/focus.md). Every follow
     /// of a Command-Tab waits this long.
     public static let grace: Duration = .milliseconds(100)
@@ -264,7 +264,7 @@ public struct KeyReportIntake: Sendable {
             && (userOpened ?? true))
     }
 
-    /// `new` takes the deselected tab's place (docs/tree.md), before the replace's plan runs.
+    /// `new` takes the deselected tab's place (docs/tree-lifecycle.md), before the replace's plan runs.
     /// `concealing`: the plan conceals it.
     public mutating func tabReplaced(_ old: WindowID, with new: WindowID, concealing: Bool) {
         placedHidden[old] = nil
@@ -358,7 +358,7 @@ public struct KeyReportIntake: Sendable {
             // macOS or an app fronted an app with no key window on an empty workspace: the
             // empty workspace keys its window again, so Cmd-Q reaches no app. After a click, a
             // Command-Tab or an app's launch it is the user's choice, unless this activation is
-            // macOS's hide fallback with no user press after the conceal began (docs/focus.md).
+            // macOS's hide fallback with no user press after the conceal began (docs/focus-paths.md).
             let hideFallback = facts.concealFallbackStart(report.received).map { start in
                 facts.userCause(report.reporter, report.received)?.isUserPressAfter(start, at: report.received) != true
             } == true

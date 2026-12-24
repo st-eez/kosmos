@@ -1,5 +1,5 @@
 // When each display frame of a slide shows, and whether a border's ring shows with it
-// (docs/geometry.md, docs/borders.md).
+// (docs/evidence/slides.md, docs/evidence/slides-borders.md).
 //
 //   kosmos-probe slide-sync [slides] [mode...]
 //                                   Slides a red window of the probe's 240 points right in an
@@ -442,7 +442,7 @@ private final class OffMainSteps: NSObject, @unchecked Sendable {
     }
 
     /// One animation of the ring's position over the whole slide, starting a refresh late, as
-    /// a transform stepped for a target shows a refresh after it (docs/geometry.md).
+    /// a transform stepped for a target shows a refresh after it (docs/evidence/slides.md).
     private func animate(_ slide: Slide) {
         let from = ringFrame(around: slide.from), to = ringFrame(around: slide.to)
         CATransaction.begin()

@@ -22,7 +22,7 @@
   center, so each keeps its display. AeroSpace does the same (MacWindow.swift). A window
   the saved layout has goes back to its saved workspace instead of either, and at launch
   each display shows the workspace it showed at the save, where the profile lets it
-  ([tree.md](tree.md)).
+  ([tree-lifecycle.md](tree-lifecycle.md)).
 - When the front app keyed the new window, as when the user launched or activated the app,
   and the rule's workspace is hidden, Kosmos shows that workspace on its display and
   focuses the window, as for a Command-Tab to a concealed window ([focus.md](focus.md)).
@@ -64,7 +64,7 @@
     a profile takes another, and `workspace next` and `prev` leave it out. The pointer
     entering its empty desktop focuses it where it is. Its window unminimized with no input
     of the user's stays on it, concealed while it is hidden, and the focus goes back, as for
-    an app's unhide ([tree.md](tree.md)).
+    an app's unhide ([tree-lifecycle.md](tree-lifecycle.md)).
   - The bar has it only while a display shows it, so a bar shows which display holds it
     and lists only the user's workspaces otherwise. `list-workspaces` and `list-windows`
     always list it.
@@ -90,7 +90,7 @@
     also lands there instead of on the focused workspace. A rule's `workspace = 'agent'` and
     `kosmos move-node-to-workspace --window-id <id> agent` still target `agent` directly. A
     claim covers a window its app closed and kept and orders in again, which opens as a new
-    one does ([tree.md](tree.md)). A claim goes by app, so a window the user opens in that app within the 10 s goes there
+    one does ([tree-lifecycle.md](tree-lifecycle.md)). A claim goes by app, so a window the user opens in that app within the 10 s goes there
     too, and so do the windows an app restores as it launches. A window the inventory had
     when the claim began, other than one its app orders in again, stays out of it, as `open`
     runs only after the claim. For claims that overlap, that set is the one from when the
@@ -304,10 +304,9 @@
     there.
   - A modifier drag with the left button lifts and drops a tiled window the same way
     ([modifier-drags.md](modifier-drags.md)).
-- A concealed window keeps its ordinary Space, as on one display, unless its app's most
-  recently used window is shown on another display, since macOS prefers an eligible
-  window on the current display over the app's key window on another display ([hiding.md](hiding.md),
-  and its open item on windows concealed before that window moved).
+- When an app has windows on both a shown display and a hidden workspace, Kosmos keeps the
+  app unhidden and minimizes only the hidden workspaces' windows (`kAXMinimizedAttribute`),
+  rather than hiding the whole app ([hiding.md](hiding.md)).
 - A click on the desktop of another display focuses that display's workspace, as when its
   workspace is empty, so alt-` and a free workspace's key then show there
   (`Session.clickedDesktop`). It keys nothing: the app clicked keeps the keyboard, as Finder

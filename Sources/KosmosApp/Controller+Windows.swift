@@ -57,7 +57,7 @@ extension Controller {
     }
 
     /// Perhaps a selected tab closed: its place waits for the next tab, or for the admission of
-    /// a tab that claims it, decided again when each wait ends, as a look is (docs/tree.md).
+    /// a tab that claims it, decided again when each wait ends, as a look is (docs/tree-lifecycle.md).
     private func unmanaged(_ id: WindowID, pid: pid_t, at unmanagedAt: ContinuousClock.Instant) {
         guard !inventory.isManaged(id) else { return }
         if session.workspace(of: id) != nil,
@@ -71,12 +71,12 @@ extension Controller {
     }
 
     /// A tab dragged out of its group keeps out of its rule's workspace, and a window its app
-    /// closed and kept opens again as a new window does (docs/tree.md).
+    /// closed and kept opens again as a new window does (docs/tree-lifecycle.md).
     private enum Arrival { case admitted, detached, reopened }
 
     /// A window already minimized, in native fullscreen or hidden with its app waits parked,
     /// and a minimized or fullscreen one returns on its own, not when its app unhides. A
-    /// reopened window opens as a new window does (docs/tree.md).
+    /// reopened window opens as a new window does (docs/tree-lifecycle.md).
     private func place(_ id: WindowID, pid: pid_t, _ arrival: Arrival) {
         adoption.admitted(id, pid: pid)
         let app = inventory.appIdentity(pid)
@@ -216,7 +216,7 @@ extension Controller {
         execute(session.remove(id))
     }
 
-    /// A native fullscreen window is on a Space of its own, so it parks (docs/tree.md).
+    /// A native fullscreen window is on a Space of its own, so it parks (docs/tree-lifecycle.md).
     private func fullscreenChanged(_ id: WindowID, _ entered: Bool, spaceChangeBegan: ContinuousClock.Instant) {
         if entered {
             execute(session.park([id], because: .fullscreen))
@@ -231,7 +231,7 @@ extension Controller {
     /// switch. A hidden tab ordered in with no tab leaving is back a pairing window later. So
     /// is a window closed and kept while another window of its app is ordered in at its frame,
     /// as only that window's order-out can still pair, and otherwise it reopens now
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     private func orderChanged(_ id: WindowID, pid: pid_t, _ orderedIn: Bool, frame: CGRect, at: ContinuousClock.Instant) {
         // Ignore order changes caused by Kosmos's own app-hide or split-window minimize so two
         // same-app windows sharing a tile frame on different workspaces are never paired as tabs.
@@ -243,7 +243,7 @@ extension Controller {
         let closed = session.parkReason(of: id) == .closedByApp
         guard orderedIn, tabs.hidden.contains(id) || closed else { return }
         // Ceiling: a window that waits and is no tab switch stays at its old place for the
-        // pairing window, then moves to its tile (docs/tree.md).
+        // pairing window, then moves to its tile (docs/tree-lifecycle.md).
         if closed, !inventory.hasOrderedInWindow(pid, at: frame, besides: id) {
             return reopen(id, pid: pid)
         }
@@ -266,7 +266,7 @@ extension Controller {
     }
 
     /// `new` takes the deselected tab's place with no reflow and no follow, once admitted
-    /// (docs/tree.md). False when the deselected tab holds no place.
+    /// (docs/tree-lifecycle.md). False when the deselected tab holds no place.
     private func tabSwitched(from deselected: WindowID, to new: WindowID, frame: CGRect?) -> Bool {
         let old: WindowID
         switch tabs.switched(from: deselected, to: new, admitted: owner[new] != nil,
@@ -295,13 +295,13 @@ extension Controller {
             execute(plan)
         }
         // macOS can report the new tab key before it has a place: the user's or the app's
-        // choice, whose key window before it, the deselected tab, did not depart (docs/tree.md).
+        // choice, whose key window before it, the deselected tab, did not depart (docs/tree-lifecycle.md).
         windowPlaced(new)
         return true
     }
 
     /// Parked, not removed: removing it would lose the place a tab switch gives the next tab,
-    /// and the inventory would not admit it again while it stays managed (docs/tree.md).
+    /// and the inventory would not admit it again while it stays managed (docs/tree-lifecycle.md).
     private func keptOrderedOut(_ id: WindowID, orderedOut: ContinuousClock.Instant) {
         guard !isConcealedOrConcealing(id),
               session.workspace(of: id) != nil, !session.isParked(id) || session.lifted.contains(id) else { return }
@@ -318,7 +318,7 @@ extension Controller {
     }
 
     /// A command received after the return wins, and its focus is requested again, as macOS
-    /// keyed the returning window (docs/tree.md; tla/Kosmos.tla, Rejoin). So is the focus after
+    /// keyed the returning window (docs/tree-lifecycle.md; tla/Kosmos.tla, Rejoin). So is the focus after
     /// a return no input of the user's made, with `reassert`.
     private func returned(_ windows: [WindowID], follow: WindowID?, byUser: Bool = true, reassert: Bool = false,
                           at stamp: ContinuousClock.Instant) {
@@ -375,7 +375,7 @@ extension Controller {
             // Hidden again while the worker answered: the windows wait for the next unhide.
             guard NSRunningApplication(processIdentifier: pid)?.isHidden != true, !windows.isEmpty else { return }
             // Read after the worker's answer, the latest point. Whether a Command-Tab fronts the
-            // app before its unhide posts is unmeasured (docs/tree.md).
+            // app before its unhide posts is unmeasured (docs/tree-lifecycle.md).
             let front = kosmos_front_pid() == pid
             let cause = front ? userCause(of: pid, at: received) : nil
             switch session.focusOnUnhide(windows, keyed: keyed, fallback: mostRecent(windows), front: front,

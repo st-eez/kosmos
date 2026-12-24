@@ -1,4 +1,4 @@
-// How a window is made key, and which process holds focus (docs/focus.md).
+// How a window is made key, and which process holds focus (docs/focus-paths.md).
 //
 //   kosmos-probe keying [rounds] [finder] [in-place]
 //                                   Keys windows of stub apps in each order of the key record

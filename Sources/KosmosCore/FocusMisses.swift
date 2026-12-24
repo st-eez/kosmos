@@ -1,8 +1,8 @@
 /// Counts private focus requests that keyed another window of their app, so the private
-/// path can turn itself off (docs/focus.md, the kill switch).
+/// path can turn itself off (docs/focus-paths.md, the kill switch).
 public struct FocusMisses: Sendable {
     /// The private path keyed the right window in 60 of 60 trials, a miss rate of at most 5%,
-    /// so five misses in a row come once in about 3 million runs (docs/focus.md).
+    /// so five misses in a row come once in about 3 million runs (docs/focus-paths.md).
     public static let limit = 5
 
     private var pending: (window: WindowID, pid: Int32, requested: ContinuousClock.Instant, wrongWindow: Bool)?

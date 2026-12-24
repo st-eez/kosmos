@@ -20,7 +20,7 @@ final class Controller {
     var misses = FocusMisses()
     let inventory: Inventory
     let hiding: Hiding
-    /// One for each display, made again when it is off its display's corner (docs/focus.md).
+    /// One for each display, made again when it is off its display's corner (docs/focus-paths.md).
     private var emptyWorkspaces: [DisplayID: EmptyWorkspaceWindow] = [:]
     private let focusQueue = FocusQueue()
     private let bar = BarPush()
@@ -95,7 +95,7 @@ final class Controller {
     /// keeps flashes too (docs/borders.md).
     private var tiles: [WindowID: CGRect] = [:]
     /// Nil while observing only, as the layout is another window manager's, or when the
-    /// WindowServer is unread (docs/tree.md).
+    /// WindowServer is unread (docs/tree-lifecycle.md).
     private let windowServer: ProcessIdentity?
     private var layoutWritePending = false
     /// The windows taken over concealed at launch until their admission (docs/hiding.md).
@@ -139,7 +139,7 @@ final class Controller {
         restoreLayout()
     }
 
-    /// Before the inventory admits any window (docs/tree.md).
+    /// Before the inventory admits any window (docs/tree-lifecycle.md).
     private func restoreLayout() {
         guard let windowServer, var saved = LayoutFile.load(under: windowServer) else { return }
         let count = saved.windows.count
@@ -312,7 +312,7 @@ final class Controller {
         let added = (show.isEmpty && hide.isEmpty) ? [] : [order.add(show: show, hide: hide).number]
         // One that shows nothing and asks for no focus, as the conceal of a window an agent
         // opened, keys nothing, so a user's key in a window Kosmos does not focus, as Finder's
-        // desktop, stays (docs/focus.md).
+        // desktop, stays (docs/focus-paths.md).
         let focuses = plan.focus != nil || !show.isEmpty
         for number in added { switches[number] = Switch(received: received, fromCommand: fromCommand, focuses: focuses) }
         if !(show.isEmpty && hide.isEmpty) { intake.forgetPlacedHidden(show) }   // their workspace is shown
@@ -597,7 +597,7 @@ final class Controller {
             touch(id)
         case .noWindow:
             // Only the private path keys Kosmos's own window, and only a crash inside it keeps
-            // the path from this window (docs/focus.md).
+            // the path from this window (docs/focus-paths.md).
             pid = getpid()
             privately = focusQueue.killSwitch.offReason != .crashed
             emptyWorkspace = self.emptyWorkspace(on: session.monitor(of: session.focusedWorkspace))?.target
@@ -617,7 +617,7 @@ final class Controller {
                            done: done)
     }
 
-    /// A window whose display moved is made again at its corner, never moved (docs/focus.md).
+    /// A window whose display moved is made again at its corner, never moved (docs/focus-paths.md).
     private func emptyWorkspace(on monitor: Monitor) -> EmptyWorkspaceWindow? {
         guard !NSScreen.screens.isEmpty else { return nil }
         if let window = emptyWorkspaces[monitor.id], window.isPlaced(on: monitor.frame) { return window }
@@ -629,7 +629,7 @@ final class Controller {
     }
 
     /// Runs just before a call that changes the key window, so the echo is recorded before
-    /// its report can come (docs/focus.md).
+    /// its report can come (docs/focus-paths.md).
     private func performing(_ target: KeyWindow, pid: pid_t, path: FocusPath, retry: Bool,
                             at stamp: ContinuousClock.Instant) {
         reports.focusRequested(target, app: pid, at: stamp, publicly: path == .activation, keyRecord: path == .keyRecord)
@@ -660,7 +660,7 @@ final class Controller {
 
     /// One write a second at most, a second after the first change since the last write, so
     /// a crash loses at most that second, and a switch at most sets the timer. The write drops
-    /// the pending windows that closed first (docs/tree.md).
+    /// the pending windows that closed first (docs/tree-lifecycle.md).
     private func writeLayoutSoon() {
         guard windowServer != nil, !layoutWritePending else { return }
         layoutWritePending = true
@@ -680,7 +680,7 @@ final class Controller {
 
     /// The rows of the windows still open, leaving out one ordered out on no Space, as a window
     /// its app closed and kept, which opens as a new window. Nil when the query fails, which
-    /// must not read as every window closed (docs/hiding.md).
+    /// must not read as every window closed (docs/tree-lifecycle.md).
     private static func openRows(_ windows: [WindowID]) -> [WindowID: WindowRow]? {
         guard let rows = SkyLight.rows(windows) else { return nil }
         let open = rows.filter { $0.orderedIn || SkyLight.spaces(of: $0.id).map { !$0.isEmpty } ?? true }

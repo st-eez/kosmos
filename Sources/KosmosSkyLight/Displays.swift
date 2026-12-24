@@ -46,7 +46,7 @@ public struct Displays: Sendable {
     var fullscreenSpaces: Set<UInt64> { Set(displays.flatMap(\.fullscreenSpaces)) }
     var allSpaces: [UInt64] { displays.flatMap(\.allSpaces) }
 
-    /// The main display's choice for a window with no ordinary Space (docs/hiding.md).
+    /// The main display's choice for a window with no ordinary Space (docs/evidence/holding-space.md).
     public func ordinarySpace(original: UInt64?) -> UInt64? {
         let main = display(for: CGMainDisplayID()) ?? displays.first
         return Self.ordinarySpace(current: main?.currentSpace, spaces: (main?.ordinarySpaces ?? []) + displays.flatMap(\.ordinarySpaces),
@@ -54,7 +54,7 @@ public struct Displays: Sendable {
     }
 
     /// The choice on display `id`. A display missing from the Space list, or none, leaves it to
-    /// the main display (docs/hiding.md).
+    /// the main display (docs/evidence/holding-space.md).
     public func ordinarySpace(on id: CGDirectDisplayID?, original: UInt64?) -> UInt64? {
         guard let id, let display = display(for: id),
               let space = Self.ordinarySpace(current: display.currentSpace, spaces: display.ordinarySpaces, original: original)

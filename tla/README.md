@@ -2,7 +2,8 @@
 
 > **Status on macOS 27.3+:** The focus classification, echo/miss/departure/multi-display,
 > and agent-input rules in [Kosmos.tla](Kosmos.tla) (changes 1 to 18, 27, and the
-> implemented parts of 19 to 26 noted in [docs/focus.md](../docs/focus.md)) and the
+> implemented parts of 19 to 26 noted in [docs/focus.md](../docs/focus.md) and
+> [docs/focus-paths.md](../docs/focus-paths.md)) and the
 > lock/grace/handover/adoption/backstop invariants in [Handover.tla](Handover.tla) still
 > govern the shipped code. The hiding transport modeled by the `bq` bridge queue and
 > holding Space is historical: on macOS 27.3+, serialized `@MainActor` `Hiding` replaced
@@ -12,7 +13,7 @@
 
 [Kosmos.tla](Kosmos.tla) specifies the switch protocol and focus classification from
 [docs/overview.md, section 4.3](../docs/overview.md#43-a-workspace-switch) and
-[docs/focus.md](../docs/focus.md). In this model there are three queues: the main
+[docs/focus.md](../docs/focus.md) and [docs/focus-paths.md](../docs/focus-paths.md). In this model there are three queues: the main
 actor, the pre-27.3 bridge queue that revealed and concealed windows through a holding Space, and
 the focus queue. macOS sits between them: it keys the requested window and reports every
 key window change to the main actor later. The user issues workspace commands, clicks
@@ -170,7 +171,7 @@ configs the main actor also notices an activation some time after it happens
 `split-displays` runs it on two displays. The split configs also check that the key window
 is the front window of its app at rest (`FocusOnTop`). In `split-commands`,
 `split-user-notice` and `split-hover-notice` a floating window can overlap the window of
-any request (`FloatOver`), as Kosmos builds ([docs/focus.md](../docs/focus.md)): no raise
+any request (`FloatOver`), as Kosmos builds ([docs/focus-paths.md](../docs/focus-paths.md)): no raise
 follows its key record, and inside the front app it is keyed without a raise. Its app is
 exempt from `FocusOnTop` until one of its windows comes to its front.
 
@@ -654,7 +655,7 @@ change that removed it:
       app again before its read runs, and its ghost (`lastAmb`) covers it now.
     - The raise after the key record found the app's own focused window and skipped, and
       the named window stayed behind its app's others (`FocusOnTop` failed `split-commands`
-      at depth 18). That is the ceiling [docs/focus.md](../docs/focus.md) names for that
+      at depth 18). That is the ceiling [docs/focus-paths.md](../docs/focus-paths.md) names for that
       raise, and the spec exempts it with a ghost (`lowTop`) until a window of that app
       comes to its front.
 26. **Held reports after the key moved on.** From 6f54cda Kosmos dropped a held report whose

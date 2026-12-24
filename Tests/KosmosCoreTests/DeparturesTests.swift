@@ -48,7 +48,7 @@ private func afterClose(_ remaining: [DepartureFocus.OtherWindow], focusLeft: Bo
 }
 
 @Test func aClosedKeyWindowWithNoOtherWindowOfItsAppFocusesAtOnce() {
-    // The app stays front with no window, and no report comes (docs/focus.md).
+    // The app stays front with no window, and no report comes (docs/focus-paths.md).
     #expect(afterClose([]) == .now)
     #expect(afterClose([.init(orderedIn: false, minimized: false), .init(orderedIn: true, minimized: true)]) == .now)
     #expect(afterClose([], focusLeft: false) == .none)
@@ -60,7 +60,7 @@ private func afterClose(_ remaining: [DepartureFocus.OtherWindow], focusLeft: Bo
 
 @Test func aClosedKeyWindowWithAnotherWindowConcealedWaitsForTheKeyReport() {
     // A conceal leaves a window ordered in (kosmos-probe reveal), and macOS keys it
-    // (docs/focus.md).
+    // (docs/focus-paths.md).
     let concealed = DepartureFocus.OtherWindow(orderedIn: true, minimized: false)
     #expect(afterClose([concealed]) == .afterKeyReport)
 }

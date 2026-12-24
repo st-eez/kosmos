@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// The layout Kosmos writes as it changes and puts back when it starts again: each window's
 /// workspace and place in the tree, the workspace each display shows, and the focus
-/// (docs/tree.md). WindowServer numbers the windows, so the ids hold across a restart of
+/// (docs/tree-lifecycle.md). WindowServer numbers the windows, so the ids hold across a restart of
 /// Kosmos.
 public struct SavedLayout: Codable, Equatable, Sendable {
     public struct Shown: Codable, Equatable, Sendable {
@@ -19,7 +19,7 @@ public struct SavedLayout: Codable, Equatable, Sendable {
         /// It covers its workspace's display rectangle (`fullscreen`).
         public var fullscreen: Bool
         /// A floating window's frame from before fullscreen, while it covers its display or
-        /// waits parked since. It goes back there (docs/tree.md).
+        /// waits parked since. It goes back there (docs/tree-lifecycle.md).
         public var frameBeforeFullscreen: CGRect?
         /// Its latest focus on its workspace's clock, an order only.
         public var stamp: UInt64?
@@ -42,7 +42,7 @@ public struct SavedLayout: Codable, Equatable, Sendable {
 
     /// Nil when a layout file of `version` holds, or else why it is left out.
     /// `sameWindowServer`: the WindowServer that wrote it runs now. WindowServer numbers the
-    /// windows, so under another one the ids name other windows (docs/tree.md).
+    /// windows, so under another one the ids name other windows (docs/tree-lifecycle.md).
     public static func leftOut(version: Int, sameWindowServer: Bool) -> String? {
         guard version == fileVersion else { return "of version \(version)" }
         return sameWindowServer ? nil : "from another WindowServer"
@@ -96,7 +96,7 @@ extension Session {
     /// Takes `layout` back at launch, before any window joins, so each window the layout has
     /// goes back to its place as Kosmos admits it (`add`), and each display shows its
     /// workspace again. Where the profile differs, its workspaces and their displays win
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     public mutating func restore(_ layout: SavedLayout) {
         defer { check() }
         precondition(home.isEmpty, "a layout is restored before any window joins")

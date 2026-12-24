@@ -16,11 +16,11 @@ final class Inventory {
     private(set) var focused: WindowID?
     private var focusReporter: pid_t?
     private(set) var fullscreen: Set<WindowID> = []
-    /// Outlasts macOS's report of the next key window after a minimize, 0.73 s (docs/focus.md).
+    /// Outlasts macOS's report of the next key window after a minimize, 0.73 s (docs/focus-paths.md).
     static let departureBound: Duration = .seconds(1)
     private var departures = DepartureLog(bound: departureBound)
     /// A window leaving fullscreen leaves its Space before it joins the desktop's, and its
-    /// return dates from the first of those changes (docs/tree.md).
+    /// return dates from the first of those changes (docs/tree-lifecycle.md).
     private var spaceChangedAt: [WindowID: ContinuousClock.Instant] = [:]
     private let spaceQueue = DispatchQueue(label: "kosmos.spaces", qos: .userInitiated)
     private lazy var apps = Apps { [weak self] report in self?.handle(report) }
@@ -31,10 +31,10 @@ final class Inventory {
         /// Sent after the inventory recorded the departure or return of the app's windows.
         case appHidden(pid: pid_t, hidden: Bool, received: ContinuousClock.Instant)
         /// A managed window still ordered out at its look for none of the reasons with their
-        /// own reports, as a closed NSWindowController window its app keeps (docs/tree.md).
+        /// own reports, as a closed NSWindowController window its app keeps (docs/tree-lifecycle.md).
         case keptOrderedOut(window: WindowID, orderedOut: ContinuousClock.Instant)
         /// A destroyed candidate window counts as ordered out. Native tab switches are made of
-        /// these (docs/tree.md).
+        /// these (docs/tree-lifecycle.md).
         case orderChange(window: WindowID, pid: pid_t, orderedIn: Bool, frame: CGRect, at: ContinuousClock.Instant)
         case fullscreenChange(window: WindowID, entered: Bool, spaceChangeBegan: ContinuousClock.Instant)
         /// A managed window's level left 0 or returned to it (docs/tree.md).
@@ -75,7 +75,7 @@ final class Inventory {
     private var removedWhileLocked: Set<WindowID> = []
     private var awaitingUnlockSweep = false
     private var spacesChangedSinceSweep = false
-    /// A native fullscreen transition creates Spaces around its order-out (docs/tree.md).
+    /// A native fullscreen transition creates Spaces around its order-out (docs/tree-lifecycle.md).
     private(set) var spacesChangedAt: ContinuousClock.Instant?
 
     func worker(_ pid: pid_t) -> AppWorker? { apps.worker(pid) }
@@ -104,7 +104,7 @@ final class Inventory {
     }
     /// `at`: when WindowServer's event came, or the read was asked for. An order change carries
     /// it, so a job on the main actor between two reads does not part a tab switch's halves
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     private enum PendingEvent: Sendable {
         case read(WindowID, FollowUp, at: ContinuousClock.Instant)
         case destroyed(WindowID, at: ContinuousClock.Instant)
@@ -237,7 +237,7 @@ final class Inventory {
     }
 
     /// Accessibility has no notification for native fullscreen, which SkyLight reports as a
-    /// Space membership change (docs/tree.md).
+    /// Space membership change (docs/tree-lifecycle.md).
     private func fullscreenState(_ id: WindowID) async -> Bool? {
         await withCheckedContinuation { continuation in
             spaceQueue.async { continuation.resume(returning: Displays.isFullscreen(id)) }
@@ -270,7 +270,7 @@ final class Inventory {
     }
 
     /// None counts until the sweep after an unlock: whether the lock screen orders windows out
-    /// is unmeasured (docs/tree.md).
+    /// is unmeasured (docs/tree-lifecycle.md).
     func isKeptOrderedOut(_ id: WindowID) -> Bool {
         guard !sessionLocked, !awaitingUnlockSweep, let row = windows[id], !row.orderedIn, isManaged(id), !isMinimized(id)
         else { return false }
@@ -458,7 +458,7 @@ final class Inventory {
             onEvent?(.orderChange(window: row.id, pid: row.pid, orderedIn: row.orderedIn, frame: row.frame, at: stamp))
         }
         // Perhaps closed and kept: a conceal leaves a window ordered in, and a minimize, a hide
-        // and native fullscreen have their own reports (docs/tree.md).
+        // and native fullscreen have their own reports (docs/tree-lifecycle.md).
         if old?.orderedIn == true, !row.orderedIn, isManaged(row.id) { looks.orderedOut(row.id, at: .now) }
         // An app launched hidden restores its second window with no report (docs/inventory.md).
         if old?.orderedIn == false, row.orderedIn { readIfUnknown([row.id]) }

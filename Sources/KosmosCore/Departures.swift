@@ -1,5 +1,5 @@
 /// When windows left the screen, from each departure's first report, which can come before
-/// WindowServer orders the windows out (docs/focus.md).
+/// WindowServer orders the windows out (docs/focus-paths.md).
 public struct DepartureLog: Sendable {
     private var leftAt: [WindowID: ContinuousClock.Instant] = [:]
     /// How long a departure counts as just now.
@@ -54,12 +54,12 @@ public enum DepartureFocus: Equatable, Sendable {
         }
 
         /// A concealed window stays ordered in (kosmos-probe reveal), and macOS keys concealed
-        /// windows (docs/focus.md).
+        /// windows (docs/focus-paths.md).
         var keyable: Bool { orderedIn && !minimized }
     }
 
     /// `remaining`: the app's other candidate windows when its key window closed and was kept,
-    /// and nil for a minimize or a hide (docs/focus.md).
+    /// and nil for a minimize or a hide (docs/focus-paths.md).
     public static func decide(focusLeft: Bool, key: KeyWindow?, departing: [WindowID],
                               left: (WindowID) -> Bool, remaining: [OtherWindow]? = nil) -> DepartureFocus {
         guard focusLeft else { return .none }

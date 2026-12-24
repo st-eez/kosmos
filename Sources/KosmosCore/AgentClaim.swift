@@ -26,7 +26,7 @@ public struct AgentClaim: Sendable {
     }
 
     /// Whether the claim takes a window admitted while it runs. A window its app closed and
-    /// kept and orders in again was there before, and opens as a new one does (docs/tree.md).
+    /// kept and orders in again was there before, and opens as a new one does (docs/tree-lifecycle.md).
     public func takes(_ id: WindowID, reopened: Bool) -> Bool {
         reopened || !before.contains(id)
     }

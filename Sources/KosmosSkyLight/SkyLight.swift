@@ -60,7 +60,7 @@ public enum SkyLight {
 
     /// Delivers every event on the main queue in the order WindowServer sent it, stamped as its
     /// callback ran, before the hop, so a job on the main queue delays no stamp
-    /// (docs/tree.md). Call once.
+    /// (docs/tree-lifecycle.md). Call once.
     public static func subscribe(_ handler: @escaping @MainActor (WindowServerEvent, ContinuousClock.Instant) -> Void) {
         let sink = Unmanaged.passRetained(EventSink(handler)).toOpaque()   // lives for the process
         for id in WindowServerEvent.ids {

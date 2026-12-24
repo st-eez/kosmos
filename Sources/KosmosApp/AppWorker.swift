@@ -277,7 +277,7 @@ actor AppWorker {
 
     /// The split model's `WorkerStart`, `WorkerRead` and `WorkerRaise` (KosmosCore's
     /// KeyRequest). `performing` records the echo just before AXRaise, or before `inPlace`, the
-    /// focus without a raise for a tile a floating window overlaps (docs/focus.md).
+    /// focus without a raise for a tile a floating window overlaps (docs/focus-paths.md).
     nonisolated func focusPrivately(_ id: WindowID, isCurrent: @escaping @Sendable () -> Bool, request: KeyRequest,
                                     inPlace: (@Sendable (_ keyWindow: WindowID) -> Bool)?,
                                     performing: @escaping @Sendable (ContinuousClock.Instant) -> Void,
@@ -296,7 +296,7 @@ actor AppWorker {
                 let stamp = ContinuousClock.now
                 performing(stamp)
                 // It starts from the app's key window. Ceiling: an app with none gets the raise
-                // (docs/focus.md).
+                // (docs/focus-paths.md).
                 let keyed = if let inPlace, case .some(.some(let keyWindow)) = focused {
                     inPlace(keyWindow)
                 } else {
@@ -308,11 +308,11 @@ actor AppWorker {
     }
 
     /// `WorkerPost` (KosmosCore's KeyRequest): the key record leaves the window where it sits
-    /// in its app's stacking order, and this raise brings it up (docs/focus.md).
+    /// in its app's stacking order, and this raise brings it up (docs/focus-paths.md).
     ///
     /// Ceiling: `raised` can reach the main actor before the raise's report, which then reads
     /// as the user's choice. Forgetting the record only once the observer has handled the
-    /// app's earlier notifications would close that (docs/focus.md).
+    /// app's earlier notifications would close that (docs/focus-paths.md).
     nonisolated func raiseAfterKeyRecord(_ id: WindowID, performing: @escaping @Sendable (ContinuousClock.Instant) -> Void,
                                          raised: @escaping @Sendable (ContinuousClock.Instant) -> Void) {
         executor.perform {
@@ -322,7 +322,7 @@ actor AppWorker {
                 let front = kosmos_front_pid() == worker.pid
                 guard worker.elements[id] != nil,
                       KeyRequest.workerPostRaises(appIsFront: front, focused: focused, target: id) else {
-                    // Tells a read that beat the key record from the user moving on (docs/focus.md).
+                    // Tells a read that beat the key record from the user moving on (docs/focus-paths.md).
                     let seen = focused.map { $0.map(String.init) ?? "none" } ?? "no answer"
                     log.info("\(worker.name, privacy: .public) raise after the key record of \(id) skipped: front \(front), focused \(seen, privacy: .public)")
                     return
@@ -336,7 +336,7 @@ actor AppWorker {
         }
     }
 
-    /// The public path, where the app chooses its key window (docs/focus.md). Each step can
+    /// The public path, where the app chooses its key window (docs/focus-paths.md). Each step can
     /// wait out the timeout, so each first checks the request is current; one that went stale
     /// after its record keeps the record for the reports its steps cause.
     nonisolated func focusPublicly(_ id: WindowID, readFocus: Bool, isCurrent: @escaping @Sendable () -> Bool,
@@ -368,7 +368,7 @@ actor AppWorker {
     }
 
     /// False when no raise can land: the app refused it or failed at once, or no call was made.
-    /// A raise that timed out can still land, and counts as made (docs/focus.md).
+    /// A raise that timed out can still land, and counts as made (docs/focus-paths.md).
     @discardableResult
     private func raiseWindow(_ id: WindowID) -> Bool {
         guard let element = elements[id] else { return false }

@@ -56,7 +56,7 @@ and the log shows how long the narrow window lasted.
 
 An agent's launch of an app with no window on an empty workspace still keeps the keys there,
 because `KeyReportIntake` treats any app launched since the empty workspace was keyed as the
-user's choice ([focus.md](focus.md)). Checking `userCause` there would key the empty
+user's choice ([focus-paths.md](focus-paths.md)). Checking `userCause` there would key the empty
 workspace's window again.
 
 ## Check the follow of the user's own input live
@@ -74,8 +74,8 @@ windows sit on a hidden workspace each of these ways. Each passes when the log s
   stays, and the keys keep going to the app typed in.
 
 Passed so far:
-- Command-Tab: `following window(72287) of Ghostty: a key to Dock 9 ms before it` (six
-  consecutive live runs).
+- Command-Tab: `following window(72287) of Ghostty: a key to Dock 9 ms before it` and five
+  more like it.
 - A hotkey of another app, as Raycast's for Spotify: originally matched via HID's key
   count (which macOS 27.2.1 batches) and now handled by the session tap.
 - Cmd-H on an app, then Command-Tab back to it: followed.

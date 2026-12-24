@@ -391,7 +391,7 @@ private func session(_ names: [String] = ["1", "2", "3"]) -> Session {
     #expect(s.focused == 7)
 }
 
-// MARK: Returning windows (docs/tree.md)
+// MARK: Returning windows (docs/tree-lifecycle.md)
 
 @Test func aReturningWindowTakesKosmosToItsWorkspace() {
     var s = session()
@@ -626,7 +626,7 @@ private func session(_ names: [String] = ["1", "2", "3"]) -> Session {
     #expect(s.isParked(1) && plan?.show == [1] && plan?.hide == [])
 }
 
-// MARK: Native tabs (docs/tree.md)
+// MARK: Native tabs (docs/tree-lifecycle.md)
 
 @Test func aSelectedTabTakesThePlaceOfTheTabItReplaces() {
     var s = session()

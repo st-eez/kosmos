@@ -1,5 +1,5 @@
 // Whether slides on two displays at once step every display frame, as a slide on one does
-// (docs/geometry.md).
+// (docs/evidence/slides.md).
 //
 //   kosmos-probe slide-links [slides] [mode...]
 //                                   A red window of the probe's with a green ring, at the bottom

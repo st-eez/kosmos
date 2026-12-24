@@ -7,11 +7,11 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
   same exact-window focus request as a focus command, as Hyprland's `follow_mouse = 1`
   does.
 - That request raises the window, as every private focus request does, inside the front
-  app and after the key record for another app ([focus.md](focus.md)). A floating window the
+  app and after the key record for another app ([focus-paths.md](focus-paths.md)). A floating window the
   pointer enters comes up over the tiled windows it overlaps, whichever app was front. The
   pointer is over a part of the window that was on top already, and the raise brings up
   the rest. A tile that a floating window overlaps gets no raise: it takes the keyboard
-  and stays under the floating window ([focus.md](focus.md)).
+  and stays under the floating window ([focus-paths.md](focus-paths.md)).
 - Focusing another app's window activates the app, which costs macOS about 94 ms of CPU
   outside Kosmos ([overview.md, section 2](overview.md#2-what-the-fork-measured)), so a pointer swept across windows of several apps activates
   each of them. Steve accepted that cost, since in a tiling layout the pointer crosses
@@ -82,7 +82,7 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
   the user clicks it; its report, which Kosmos otherwise leaves unclassified, consumes the
   request's echo. A fullscreen window key on another display leaves this display's
   windows free: the window under the pointer is on screen, so keying it takes no display
-  out of a fullscreen Space, and a hover focus passes the fullscreen gate of [focus.md](focus.md)
+  out of a fullscreen Space, and a hover focus passes the fullscreen gate of [focus-paths.md](focus-paths.md)
   as a command does. Before this, the pointer entering Moonlight in native
   fullscreen on the built-in display skipped it as untiled.
 - When the pointer enters the desktop of a display whose shown workspace has no windows,
@@ -195,14 +195,14 @@ hovered window instead of the app's most recent one; Kosmos's focus path already
     window and named the windows beneath, Finder's desktop at the display's bottom edge; a
     click on a shown Dock's icon is unmeasured. A click on the Dock's menus, Mission
     Control or Launchpad is left out, at other levels.
-  - A window Kosmos follows back to its place ([tree.md](tree.md)) brings the pointer by the
+  - A window Kosmos follows back to its place ([tree-lifecycle.md](tree-lifecycle.md)) brings the pointer by the
     same test, read as Kosmos handles the return: a Dock click that unhides its app or
     restores it from the Dock, and Command-Tab to a hidden app. macOS keys such a window
     while it is still parked, so its key report is no activation Kosmos handles, and the
     pointer stayed on the Dock before this. A key that takes a window out of native
     fullscreen brings it too. Whether a window restored from the Dock reports its return
     within the second is unmeasured. A window its app closed and kept and orders in again
-    opens as a new window ([tree.md](tree.md)), and the admission rules above bring the
+    opens as a new window ([tree-lifecycle.md](tree-lifecycle.md)), and the admission rules above bring the
     pointer.
   - A workspace switch command on the pointer's display leaves the pointer where it is:
     `workspace` by name, `next` or `prev`, `workspace-back-and-forth` and

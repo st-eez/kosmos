@@ -60,7 +60,7 @@ private func streamKosmosWrites(into writes: KosmosWrites) -> Process {
 }
 
 /// The app's standard windows and their frames through Accessibility: the app's own frames,
-/// where the window list's bounds follow Kosmos's slide transforms (docs/geometry.md).
+/// where the window list's bounds follow Kosmos's slide transforms (docs/evidence/slides.md).
 private func frames(of pid: pid_t) -> [UInt32: (frame: CGRect, element: AXUIElement)] {
     var frames: [UInt32: (frame: CGRect, element: AXUIElement)] = [:]
     for window in axWindows(pid) {

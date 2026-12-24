@@ -187,7 +187,7 @@ private struct Replay {
 @Test func aKeyRecordsAppNotifyingItsLastKeyWindowFirstEndsOnTheNamedOne() {
     // As above, with Ghostty's focused window another than its last key window, so it
     // notifies the first key. That report is held, and the named window's report ends the
-    // hold, whichever of the read and its notification comes first (docs/focus.md, Deferred).
+    // hold, whichever of the read and its notification comes first (docs/focus-paths.md, Deferred).
     for readFirst in [true, false] {
         var replay = Replay(windows: [60: ("6", helium), 11: ("1", ghostty), 15: ("5", ghostty)], shown: ["1", "6"],
                             concealed: [15])
@@ -207,7 +207,7 @@ private struct Replay {
 }
 
 @Test func aReadOfTheAppsOwnWindowCountsAsAWrongWindowUntilTheNamedOneComes() {
-    // The kill switch (docs/focus.md).
+    // The kill switch (docs/focus-paths.md).
     var replay = Replay(windows: [1: ("1", helium), 11: ("1", ghostty), 12: ("1", ghostty)])
     _ = replay.heard(.window(1), from: helium, at: -100)
     replay.requested(.window(11), app: ghostty, at: 5, keyRecord: true)
@@ -310,7 +310,7 @@ private struct Replay {
     _ = replay.heard(.window(21), from: helium, at: -100)
     #expect(replay.heard(.window(11), from: ghostty, at: 10) == .hold(1))
     // An activation read after its notification. The spec drops this check with the miss
-    // rule (tla/README.md, change 21); Kosmos keeps both (docs/focus.md).
+    // rule (tla/README.md, change 21); Kosmos keeps both (docs/focus-paths.md).
     #expect(replay.heard(.window(11), from: ghostty, at: 12) == .none)
     #expect(replay.heard(.window(22), from: preview, at: 20) == .adopt(22, bringsPointer: false))
     #expect(replay.expire(1) == .none)
@@ -321,7 +321,7 @@ private struct Replay {
 
 @Test func aLateReportStampedBeforeTheHeldOneStillReplacesIt() {
     // The spec takes such a report as overtaken by the held one (tla/README.md, change 21);
-    // Kosmos defers that rule (docs/focus.md, Deferred).
+    // Kosmos defers that rule (docs/focus-paths.md, Deferred).
     var replay = Replay(windows: [21: ("2", helium), 22: ("2", preview), 11: ("1", ghostty)], shown: ["2"],
                         concealed: [11])
     _ = replay.heard(.window(21), from: helium, at: -100)
@@ -387,7 +387,7 @@ private struct Replay {
 }
 
 @Test func aReopenedWindowClosedAndKeptIsDecidedAtItsNewPlace() {
-    // Its key report waits for the place it takes as a new window (docs/tree.md), here on
+    // Its key report waits for the place it takes as a new window (docs/tree-lifecycle.md), here on
     // its rule's workspace, which no display shows.
     var replay = Replay(windows: [11: ("1", ghostty), 30: ("1", activityMonitor)], parked: [30], closedByApp: [30])
     _ = replay.heard(.window(11), from: ghostty, at: -100)
@@ -656,7 +656,7 @@ private struct Replay {
 }
 
 @Test func aTabKeyedBeforeItsPlaceIsDecidedWhenItTakesTheDeselectedTabsPlace() {
-    // Its key window before it, the deselected tab, did not depart (docs/tree.md).
+    // Its key window before it, the deselected tab, did not depart (docs/tree-lifecycle.md).
     var replay = Replay(windows: [11: ("1", ghostty), 20: ("3", ghostty)])
     _ = replay.heard(.window(11), from: ghostty, at: -100)
     #expect(replay.heard(.window(12), from: ghostty, at: 10) == .none)
@@ -692,7 +692,7 @@ private struct Replay {
 
 @Test func anAppFrontedWithNoKeyWindowOnAnEmptyWorkspaceIsKeyedAwayUnlessTheUserChoseIt() {
     // Live on 2026-09-24: a click on the desktop of the left panel, which showed an empty
-    // workspace, fronted Finder, and Cmd-Q quit it (docs/focus.md).
+    // workspace, fronted Finder, and Cmd-Q quit it (docs/focus-paths.md).
     var replay = Replay(windows: [:], shown: ["7"])
     replay.requested(.noWindow, app: kosmos, at: 0)
     #expect(replay.heard(.noWindow, from: kosmos, at: 5) == .none)

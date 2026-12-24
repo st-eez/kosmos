@@ -16,7 +16,7 @@ private let tile = CGRect(x: 869, y: 37, width: 849, height: 1070)
 }
 
 /// Each half carries the stamp of its WindowServer event, so a job on the main actor that
-/// holds the second half's read back 20 ms parts nothing (docs/tree.md).
+/// holds the second half's read back 20 ms parts nothing (docs/tree-lifecycle.md).
 @Test func halvesStampedApartPairHoweverLateTheyApply() async throws {
     var tabs = TabSwitches()
     let first = ContinuousClock.now
@@ -220,7 +220,7 @@ private func judged(_ out: ContinuousClock.Instant, claimed: Bool = false, sibli
 }
 
 @Test func aNativeFullscreenTransitionIsBackBeforeItIsJudged() {
-    // The times kosmos-probe fullscreen measured (docs/tree.md).
+    // The times kosmos-probe fullscreen measured (docs/tree-lifecycle.md).
     let enter = t0, out = enter + .milliseconds(84.2), back = enter + .milliseconds(612.4)
     #expect(judged(out, spacesChanged: enter + .milliseconds(47.1)) > back)
     let leave = t0 + .seconds(4), outAgain = leave + .milliseconds(224.8)

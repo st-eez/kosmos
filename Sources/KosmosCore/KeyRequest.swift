@@ -1,5 +1,5 @@
 /// One private focus request for a window, a function for each step of the split model in
-/// tla/Kosmos.tla (docs/focus.md).
+/// tla/Kosmos.tla (docs/focus-paths.md).
 public struct KeyRequest: Sendable {
     /// Read by the queue at `FocusStart`.
     public let appWasFront: Bool
@@ -9,7 +9,7 @@ public struct KeyRequest: Sendable {
     }
 
     /// A background app's job does nothing, so no raise comes before the key record
-    /// (docs/focus.md).
+    /// (docs/focus-paths.md).
     public func workerStarts(isCurrent: Bool) -> Bool {
         appWasFront && isCurrent
     }
@@ -28,7 +28,7 @@ public struct KeyRequest: Sendable {
         !appWasFront && isCurrent && !appIsFront
     }
 
-    /// The raise after the key record skips the current-request check (docs/focus.md;
+    /// The raise after the key record skips the current-request check (docs/focus-paths.md;
     /// tla/README.md, changes 21 and 23).
     public static func workerPostRaises(appIsFront: Bool, focused: WindowID??, target: WindowID) -> Bool {
         appIsFront && focused == .some(target)

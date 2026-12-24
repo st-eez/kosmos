@@ -229,7 +229,7 @@ func unparkInAnyOrderRestoresTheTree(parking: [WindowID], unparking: [WindowID])
     #expect(workspace.focusedWindow == 1)
 }
 
-// MARK: Park reasons (docs/tree.md)
+// MARK: Park reasons (docs/tree-lifecycle.md)
 
 @Test func aWindowHiddenWithItsAppKeepsThatReasonTillTheUnhide() {
     var s = Session(names: ["1", "2"], display: screen)
@@ -252,7 +252,7 @@ func unparkInAnyOrderRestoresTheTree(parking: [WindowID], unparking: [WindowID])
     #expect(s.park([1], because: .minimized).isEmpty)
     #expect(s.park([2], because: .fullscreen).isEmpty)
     #expect(s.parkReason(of: 1) == .minimized && s.parkReason(of: 2) == .fullscreen)
-    // A hide heard after the look leaves it closed and kept, the ceiling in docs/tree.md.
+    // A hide heard after the look leaves it closed and kept, the ceiling in docs/tree-lifecycle.md.
     #expect(s.park([3], because: .appHidden).isEmpty)
     #expect(s.parkReason(of: 3) == .closedByApp)
     _ = s.reopen(3, to: nil, floating: false)

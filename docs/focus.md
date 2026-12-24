@@ -154,7 +154,7 @@ kill switch, `Departures`, `EmptyWorkspaceWindow`), see [focus-paths.md](focus-p
   Kosmos keeps its workspaces and requests its intent again, so no key goes to the
   concealed window macOS keyed, and the log says `came with no key or click of the
   user's`. Such a report brings no pointer ([focus-follows-mouse.md](focus-follows-mouse.md)),
-  and neither does an unhide no input of the user's made ([tree.md](tree.md)). On a shown
+  and neither does an unhide no input of the user's made ([tree-lifecycle.md](tree-lifecycle.md)). On a shown
   workspace of another display than Steve's focused display, a key report with no input of
   the user's gives the focus back to the active display as well, so automated windows opened
   on a free side monitor never pull typing off the focused monitor; on the focused display

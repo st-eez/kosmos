@@ -1,4 +1,4 @@
-// The screen side of script/bench-frames.sh (docs/geometry.md).
+// The screen side of script/bench-frames.sh (docs/benchmarks.md).
 //
 //   kosmos-probe bench-frames <directory> <display> [real]
 //                                   Records the built-in display at its refresh rate and

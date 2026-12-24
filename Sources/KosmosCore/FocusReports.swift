@@ -69,7 +69,7 @@ public enum AdmissionFocus: Equatable, Sendable {
 }
 
 /// Whether macOS shows a native fullscreen window's Space, which the app's own panel or
-/// dialog keeps shown (docs/focus.md). `fullscreen` gives each such window's app.
+/// dialog keeps shown (docs/focus-paths.md). `fullscreen` gives each such window's app.
 public func showsFullscreenSpace(key: KeyWindow?, keyManaged: Bool, keyApp: Int32?,
                                  fullscreen: [WindowID: Int32]) -> Bool {
     guard case .window(let id)? = key else { return false }
@@ -119,7 +119,7 @@ public struct FocusReports: Sendable {
     }
 
     /// A report from `app` that is no echo answers its public requests, since the public path
-    /// lets the app choose the window, and private ones stay until matched (docs/focus.md). A
+    /// lets the app choose the window, and private ones stay until matched (docs/focus-paths.md). A
     /// key record's activation read then finds that choice, and consumes the record.
     public mutating func answered(by app: Int32, receivedAt stamp: ContinuousClock.Instant) {
         expected.removeAll { $0.publicly && $0.app == app && $0.requested <= stamp }
@@ -147,7 +147,7 @@ public struct FocusReports: Sendable {
     }
 
     /// Consumes the expectation `key` answers and every one before it. Ceiling: an earlier
-    /// echo after a later one reads as the user's choice (docs/focus.md, Deferred).
+    /// echo after a later one reads as the user's choice (docs/focus-paths.md, Deferred).
     public mutating func consumeEcho(_ key: KeyWindow, activationOf app: Int32? = nil,
                                      receivedAt stamp: ContinuousClock.Instant) -> Echo {
         guard let index = echo(of: key, activationOf: app, receivedAt: stamp) else { return .none }
@@ -175,7 +175,7 @@ public struct FocusReports: Sendable {
     }
 
     /// Call it for every report, before `consumeEcho`. `repeated`: it names the last key window.
-    /// Ceiling: a Command-Tab's activation read can be lost as a miss (docs/focus.md, Deferred).
+    /// Ceiling: a Command-Tab's activation read can be lost as a miss (docs/focus-paths.md, Deferred).
     public mutating func miss(_ key: KeyWindow, app: Int32?, repeated: Bool, activationOf reader: Int32? = nil,
                               receivedAt stamp: ContinuousClock.Instant) -> Miss {
         guard repeated, let app, echo(of: key, activationOf: reader, receivedAt: stamp) == nil,

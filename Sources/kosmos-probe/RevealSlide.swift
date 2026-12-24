@@ -1,6 +1,6 @@
 // Whether a window revealed from the holding Space shows through an animation Space's
 // transform, so a switch can show a workspace at once and slide its windows to their new
-// tiles (docs/hiding.md, docs/geometry.md).
+// tiles (docs/evidence/holding-space.md, docs/evidence/slides.md).
 //
 //   kosmos-probe reveal-slide [trials] [mode...]
 //                                   A red window of a child app, over a black window of the

@@ -4,7 +4,7 @@ import Synchronization
 
 private let switchLog = Logger(subsystem: "io.github.st-eez.kosmos", category: "focus")
 
-/// Turns the private focus path off (docs/focus.md). Two bytes in a file mapped shared outlive
+/// Turns the private focus path off (docs/focus-paths.md). Two bytes in a file mapped shared outlive
 /// the process: the first is set during a private call, so a crash inside one is found at the
 /// next launch, and the second holds why the path is off, on the main actor only.
 final class FocusKillSwitch: @unchecked Sendable {
@@ -48,7 +48,7 @@ final class FocusKillSwitch: @unchecked Sendable {
     var offReason: Reason? { Reason(rawValue: bytes[1]) }
 
     /// The focus queue's calls and an app worker's can overlap, so the byte stays set until the
-    /// last one returns: about 5 ns a call uncontended (docs/focus.md).
+    /// last one returns: about 5 ns a call uncontended (docs/focus-paths.md).
     func guarded(_ call: () -> Bool) -> Bool {
         inside.withLock { count in
             count += 1

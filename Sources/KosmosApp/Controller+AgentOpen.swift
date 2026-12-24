@@ -32,7 +32,7 @@ extension Controller {
             let landed = opened.map { AgentOpenReport.Landed(window: $0, workspace: session.workspace(of: $0) ?? Session.agent) }
             return Response(stdout: AgentOpenReport.new(app: name, windows: landed).sentence)
         }
-        // A tab its group does not show has an owner and no workspace (docs/tree.md).
+        // A tab its group does not show has an owner and no workspace (docs/tree-lifecycle.md).
         let had = owner.keys.filter { id in
             session.workspace(of: id) != nil && owner[id].map { inventory.appIdentity($0).bundleID == app } == true
         }

@@ -10,7 +10,7 @@ public struct Config: Equatable, Sendable {
     /// (docs/modifier-drags.md).
     public var mouseModifier: KeyCombo.Modifiers? = .alt
     /// Slide animations were removed on macOS 27.3+; off by default so a default config shows
-    /// no unavailable-feature note (docs/geometry.md).
+    /// no unavailable-feature note (docs/hiding.md).
     public var animations = false
     public var workspaces: [String] = []
     /// Display matchers by the name the rest of the config uses for them.

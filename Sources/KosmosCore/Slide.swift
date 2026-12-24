@@ -1,7 +1,7 @@
 import CoreGraphics
 
 /// The frame a window shows at through its Space's transform, and the Space's alpha
-/// (docs/geometry.md).
+/// (docs/evidence/slides.md).
 public struct Slide: Equatable, Sendable {
     public static let moveDuration = 0.38
     public static let popDuration = 0.41

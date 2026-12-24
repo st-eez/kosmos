@@ -57,7 +57,7 @@
     Kosmos carries out as any other. An app on a shown workspace stays front and works.
   - Before each action and screenshot it hides every app it has no grant for that has a
     window on the display it works on, and unhides them at the end of its turn. Kosmos
-    returns their windows and keeps the focus ([tree.md](tree.md)).
+    returns their windows and keeps the focus ([tree-lifecycle.md](tree-lifecycle.md)).
   - Before each click it moves the pointer to the target, then checks that a granted app
     is front. Its movement focuses nothing ([focus-follows-mouse.md](focus-follows-mouse.md)).
   - Its screenshots leave out the Claude desktop app even when it is granted. Its own

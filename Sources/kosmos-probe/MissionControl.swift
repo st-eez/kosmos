@@ -1,5 +1,5 @@
 // kosmos-probe mission-control [seconds]: which Mission Control signals reach a process
-// (docs/hiding.md): yabai's four Exposé notifications on the Dock and on WindowManager.app,
+// (docs/evidence/holding-space.md): yabai's four Exposé notifications on the Dock and on WindowManager.app,
 // and WindowServer event 1204, for 120 s by default. Opens no window and takes no focus.
 // Needs Accessibility for the terminal.
 import AppKit

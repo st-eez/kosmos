@@ -1,10 +1,10 @@
 import CoreGraphics
 
 /// Pairs a native tab switch's halves, the deselected tab's order-out or destroy and the
-/// selected tab's order-in, when the two windows have one frame (docs/tree.md).
+/// selected tab's order-in, when the two windows have one frame (docs/tree-lifecycle.md).
 public struct TabSwitches: Sendable {
     /// Two changes this close form one switch. Each is stamped as WindowServer's event came, and
-    /// a switch's halves came at most 1 ms apart in 72 Finder tab switches (docs/tree.md).
+    /// a switch's halves came at most 1 ms apart in 72 Finder tab switches (docs/tree-lifecycle.md).
     public static let window: Duration = .milliseconds(10)
     private struct Change {
         let window: WindowID
@@ -33,9 +33,9 @@ public struct TabSwitches: Sendable {
 }
 
 /// A managed window its app ordered out for none of the reasons with reports of their own,
-/// as a closed NSWindowController window (docs/tree.md).
+/// as a closed NSWindowController window (docs/tree-lifecycle.md).
 public enum ClosedAndKept {
-    /// Outlasts a native fullscreen transition's order-out (docs/tree.md).
+    /// Outlasts a native fullscreen transition's order-out (docs/tree-lifecycle.md).
     static let longWait: Duration = .seconds(1)
 
     /// How much longer a window still ordered out at `now` waits, or nil to park it now. A
@@ -49,7 +49,7 @@ public enum ClosedAndKept {
     }
 
     /// Windows seen ordered out wait for their look until no read of window rows is under way
-    /// or waiting, so a tab switch split across two reads pairs first (docs/tree.md).
+    /// or waiting, so a tab switch split across two reads pairs first (docs/tree-lifecycle.md).
     public struct Looks: Sendable {
         private var waiting: [(window: WindowID, orderedOut: ContinuousClock.Instant)] = []
         private var reads = 0
@@ -138,7 +138,7 @@ public struct HeldOrder: Sendable {
 }
 
 /// Tabs that hold no place: deselected tabs, hidden members of their group's place, and tabs
-/// selected before their admission, which take the place once admitted (docs/tree.md).
+/// selected before their admission, which take the place once admitted (docs/tree-lifecycle.md).
 public struct TabGroups: Sendable {
     public enum Switch: Equatable, Sendable {
         /// The new tab takes the place of this tab now.
@@ -163,7 +163,7 @@ public struct TabGroups: Sendable {
     public init() {}
 
     /// `sharesFrame` is asked of the holder a claim passes the place to, so no window takes a
-    /// native fullscreen tab's parked place without its frame (docs/tree.md).
+    /// native fullscreen tab's parked place without its frame (docs/tree-lifecycle.md).
     public mutating func switched(from old: WindowID, to new: WindowID, admitted: Bool,
                                   placed: (WindowID) -> Bool, sharesFrame: (WindowID) -> Bool) -> Switch {
         var holder = old

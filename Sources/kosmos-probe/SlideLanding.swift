@@ -1,5 +1,5 @@
 // When a sliding window's write lands against the transform that shows it, and how soon each
-// way of following the landing sets the transform again (docs/geometry.md).
+// way of following the landing sets the transform again (docs/evidence/slides.md).
 //
 //   kosmos-probe slide-landing [landings] [--size] [mode...]
 //                                   A red window of a child app, in an animation Space of the

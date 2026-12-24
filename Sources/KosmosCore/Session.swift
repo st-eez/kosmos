@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Why a window waits parked (docs/tree.md).
+/// Why a window waits parked (docs/tree-lifecycle.md).
 public enum ParkReason: Equatable, Sendable {
     case fullscreen
     case minimized
@@ -71,7 +71,7 @@ public struct Session: Sendable {
     /// Tiled windows that float because their app raised them off level 0 (docs/tree.md).
     public internal(set) var floatedForLevel: Set<WindowID> = []
     /// The window focused when the restored layout was saved, until Kosmos admits it
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     var savedFocus: WindowID?
     /// The workspace the agent workspace's display showed before it, given back when it goes.
     var agentDisplaced: String?
@@ -213,7 +213,7 @@ public struct Session: Sendable {
         learned.merging(constrained) { CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height)) }
     }
 
-    /// The windows a restored layout still has pending hold their tiles (docs/tree.md).
+    /// The windows a restored layout still has pending hold their tiles (docs/tree-lifecycle.md).
     public func frames(of name: String) -> [WindowID: CGRect] {
         guard let workspace = workspaces[name] else { return [:] }
         let monitor = monitor(of: name)
@@ -235,7 +235,7 @@ public struct Session: Sendable {
 
     /// `point` is the window's center (docs/displays.md), and `minimum` the one WindowServer
     /// reads for it. A window the restored layout has goes back to its place there, whatever
-    /// `name` and `floating` say (docs/tree.md). With a `reason`, the window waits parked. A
+    /// `name` and `floating` say (docs/tree-lifecycle.md). With a `reason`, the window waits parked. A
     /// `concealed` window, as one taken over at launch, is revealed unless the plan hides it:
     /// its workspace is shown, or it parks (docs/hiding.md).
     public mutating func add(_ window: WindowID, to name: String? = nil, at point: CGPoint? = nil,
@@ -276,7 +276,7 @@ public struct Session: Sendable {
     }
 
     /// `new`, the tab just selected, takes `old`'s place with its park reason, and the minimum
-    /// Kosmos learned for a tiled `old` (docs/tree.md). `minimum` is WindowServer's for `new`.
+    /// Kosmos learned for a tiled `old` (docs/tree-lifecycle.md). `minimum` is WindowServer's for `new`.
     /// Nil when `old` holds no place.
     public mutating func replace(_ old: WindowID, with new: WindowID, minimum: CGSize = .zero) -> Plan? {
         defer { check() }
@@ -337,7 +337,7 @@ public struct Session: Sendable {
     }
 
     /// A parked window keeps its reason unless a minimize or native fullscreen replaces closed
-    /// and kept, and the plan asks for no focus (docs/tree.md).
+    /// and kept, and the plan asks for no focus (docs/tree-lifecycle.md).
     public mutating func park(_ windows: [WindowID], because reason: ParkReason) -> Plan {
         defer { check() }
         var changed: Set<String> = []
@@ -354,7 +354,7 @@ public struct Session: Sendable {
         return Plan(frames: frames(of: changed))
     }
 
-    /// Kosmos follows `follow` to its workspace, as it follows a Command-Tab (docs/tree.md).
+    /// Kosmos follows `follow` to its workspace, as it follows a Command-Tab (docs/tree-lifecycle.md).
     public mutating func unpark(_ windows: [WindowID], follow: WindowID?) -> Plan {
         defer { check() }
         let before = framesBeforeFullscreen
@@ -386,7 +386,7 @@ public struct Session: Sendable {
     }
 
     /// A parked window its app closed and kept, then ordered in again, opens as a new window
-    /// does and keeps the minimum Kosmos learned (docs/tree.md). Nil for a window that is not
+    /// does and keeps the minimum Kosmos learned (docs/tree-lifecycle.md). Nil for a window that is not
     /// parked.
     public mutating func reopen(_ window: WindowID, to name: String?, floating: Bool, minimum: CGSize = .zero,
                                 parked reason: ParkReason? = nil) -> Plan? {
@@ -398,7 +398,7 @@ public struct Session: Sendable {
         return add(window, to: name, floating: floating, minimum: minimum, parked: reason, concealed: concealed)
     }
 
-    /// Where the focus goes when an app unhides (docs/tree.md).
+    /// Where the focus goes when an app unhides (docs/tree-lifecycle.md).
     public enum UnhideFocus: Equatable, Sendable {
         case stays
         case follow(WindowID)
@@ -411,7 +411,7 @@ public struct Session: Sendable {
     /// one follows by its own return, and a fullscreen one keeps macOS on its Space. It stays
     /// too when the app is not the front process: an unhide that fronts nothing, as a
     /// script's or computer use's, or Show All. An unhide no input of the user's fronted, as
-    /// `open -a` on a hidden app, is followed only on the focused display (docs/tree.md,
+    /// `open -a` on a hidden app, is followed only on the focused display (docs/tree-lifecycle.md,
     /// docs/focus.md).
     public func focusOnUnhide(_ windows: [WindowID], keyed: WindowID?, fallback: WindowID?, front: Bool,
                               byUser: Bool) -> UnhideFocus {
@@ -421,7 +421,7 @@ public struct Session: Sendable {
         return byUser || isOnFocusedDisplay(window) ? .follow(window) : .reassert
     }
 
-    /// What Kosmos does with the focus when `window` unminimizes (docs/tree.md, docs/focus.md).
+    /// What Kosmos does with the focus when `window` unminimizes (docs/tree-lifecycle.md, docs/focus.md).
     /// Unmanaged or non-minimized windows are left alone; without user input, a window on a
     /// hidden workspace or another display returns without stealing focus from `focusedDisplay`.
     public func focusOnUnminimize(_ window: WindowID, byUser: Bool) -> UnhideFocus {
@@ -719,8 +719,8 @@ public struct Session: Sendable {
         plan.show.removeAll { $0 == window }
         if onScreen, !isShown(name) { plan.hide.append(window) }
         if !onScreen, isShown(name) { plan.show.append(window) }
-        // Concealed again, as the agent workspace's windows stay drawn in a Space of their own
-        // (docs/hiding.md).
+        // Concealed again, as the agent workspace's windows previously stayed in a Space of their
+        // own (docs/evidence/holding-space.md).
         if !onScreen, !isShown(name), (source == Self.agent) != (name == Self.agent) { plan.hide.append(window) }
         if !following, wasFocused || name == focusedWorkspace {
             plan.focus = intent
@@ -766,7 +766,7 @@ public struct Session: Sendable {
     }
 
     /// Whether a shown floating window, at `frame`, overlaps the tile of `window`, so the focus
-    /// keys the tile without bringing it forward (docs/focus.md). False for a floating window,
+    /// keys the tile without bringing it forward (docs/focus-paths.md). False for a floating window,
     /// and for a window of a hidden workspace.
     public func floatingOverlaps(_ window: WindowID, frame: (WindowID) -> CGRect?) -> Bool {
         guard let name = home[window], isShown(name), !isFloating(window),

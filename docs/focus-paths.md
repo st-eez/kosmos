@@ -140,7 +140,7 @@ private key records and `AXRaise`, floating-window overlap, kill switch, public 
   or Command-Tab during the animation reads as macOS's own key change, so Kosmos keeps
   its workspace.
   - A window its app closed and kept departs when Kosmos counts it closed
-    ([tree.md](tree.md)). When its app has no other candidate window macOS could key, one
+    ([tree-lifecycle.md](tree-lifecycle.md)). When its app has no other candidate window macOS could key, one
     ordered in and not minimized, the app stays front with no window and no report comes,
     so the departure focuses at once. Activity Monitor's only
     window, closed while key, got no report, and Helium became key 1.1 s after the window
@@ -193,7 +193,7 @@ private key records and `AXRaise`, floating-window overlap, kill switch, public 
   counts as made, so its echo is still recognized, and its app is backed off
   ([geometry.md](geometry.md)). Only a raise the app refuses or fails at once is dropped.
   AXRaise took 0.30 to 1.02 ms at the median and 3.70 ms at most, in runs of 120 raises
-  ([overview.md, section 2](overview.md#2-what-the-fork-measured)), and the live log of
+  ([overview.md, section 2](overview.md#2-what-the-fork-measured)), and a
   three-day live log sample (checked 2026-09-26) had no raise that waited out the 5 s the worker allowed before,
   which held a hung app's worker, with its frame writes and reads, five times as long.
 - While the path is off, and for a request whose SkyLight call fails, focus takes the

@@ -1,4 +1,4 @@
-// A holding Space across the process that made it (docs/hiding.md).
+// A holding Space across the process that made it (docs/evidence/holding-space.md).
 //
 //   kosmos-probe handover   Whether a holding Space outlives the process that created it,
 //                           keeps hiding what it holds, and takes a window another process

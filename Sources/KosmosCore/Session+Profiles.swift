@@ -18,7 +18,7 @@ extension Session {
         for name in names where !newNames.contains(name) {
             let target = merge[name].flatMap { newNames.contains($0) ? $0 : nil } ?? newNames[0]
             mergedAway[name] = workspaces[name]
-            // Its saved windows not back yet go where they would at any launch (docs/tree.md).
+            // Its saved windows not back yet go where they would at any launch (docs/tree-lifecycle.md).
             mergedAway[name]!.pending = []
             for window in allWindows(of: name) {
                 carry(window, to: target)
@@ -35,7 +35,7 @@ extension Session {
     }
 
     /// The windows return in the saved order, since a return to a changed tree depends on the
-    /// ones before it (docs/tree.md).
+    /// ones before it (docs/tree-lifecycle.md).
     private mutating func restored(_ saved: Workspace, as name: String, on monitor: Monitor) -> Workspace {
         var workspace = saved
         let windows = saved.root.windows + saved.floating + saved.parked.map(\.window)

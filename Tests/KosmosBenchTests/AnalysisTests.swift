@@ -247,7 +247,7 @@ private let other = [Shape(window: 2, rect: left, border: true), Shape(window: 3
 
 @Test func aWriteLandingAheadOfItsTransformIsADisplacedFrame() {
     // In the seventh frame window 1 shows offset by its whole move, where WindowServer draws it
-    // between its write landing and the read that sets its transform (docs/geometry.md).
+    // between its write landing and the read that sets its transform (docs/benchmarks.md).
     let frames = slide(after, from: [left, right]) { index, eased in index == 6 ? eased + 1 : nil }
     let (first, kept) = record(before: before, frames)
     let analysis = analyze(.slide, sent: sent, before: first, frames: kept, scene: scene)

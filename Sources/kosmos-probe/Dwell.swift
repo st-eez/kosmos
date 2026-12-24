@@ -1,5 +1,5 @@
 // Whether a Space under the desktop Space holds real apps' windows drawn and capturable for
-// minutes, as the agent workspace would while no display shows it (docs/hiding.md).
+// minutes, as the agent workspace would while no display shows it (docs/evidence/holding-space.md).
 //
 //   kosmos-probe dwell [minutes] [textedit|chrome|calculator...] [workspace=<name>]
 //                                   Opens each app's window as `kosmos-probe peek` does, lets

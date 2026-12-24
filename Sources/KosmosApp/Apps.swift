@@ -91,7 +91,7 @@ final class Apps {
     ///
     /// Ceiling: when an older request of Kosmos's fronted another app before the read ran,
     /// the user's activation of this app is lost with the read. The spec's rules that keep
-    /// such a read are the upgrade (docs/focus.md, Deferred).
+    /// such a read are the upgrade (docs/focus-paths.md, Deferred).
     private func activated(_ pid: pid_t, received: ContinuousClock.Instant) {
         guard let worker = workers[pid] else { return }
         let report = self.report

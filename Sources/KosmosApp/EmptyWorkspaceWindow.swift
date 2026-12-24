@@ -2,7 +2,7 @@ import AppKit
 import KosmosCore
 import Synchronization
 
-/// The window an empty workspace keys, so keystrokes reach no hidden window (docs/focus.md).
+/// The window an empty workspace keys, so keystrokes reach no hidden window (docs/focus-paths.md).
 /// Each display has its own, never moved: a move from the main actor can reach WindowServer
 /// after the focus queue's key record.
 final class EmptyWorkspaceWindow: NSWindow {
@@ -11,7 +11,7 @@ final class EmptyWorkspaceWindow: NSWindow {
         let window: WindowID
         /// Whether the window is key, as its last key change on the main actor said.
         let isKey = Atomic<Bool>(false)
-        /// For Kosmos in front, where the key record keys nothing (docs/focus.md).
+        /// For Kosmos in front, where the key record keys nothing (docs/focus-paths.md).
         let makeKey: @MainActor @Sendable () -> Void
 
         init(window: WindowID, makeKey: @escaping @MainActor @Sendable () -> Void) {

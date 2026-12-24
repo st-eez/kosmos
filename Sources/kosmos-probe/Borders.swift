@@ -326,7 +326,7 @@ func targetLayout(_ n: Int, count: Int, in area: NSRect) -> [NSRect] {
     if slideSpace != 0 {
         var ids = [t]
         kosmos_add_windows(slideSpace, &ids, 1, false)
-        // A translation of -60 in x shows the window 60 points right (docs/geometry.md).
+        // A translation of -60 in x shows the window 60 points right (docs/evidence/slides.md).
         kosmos_space_set_transform(slideSpace, CGAffineTransform(translationX: -60, y: 0))
         _ = kosmos_barrier(slideSpace)
         let screen = builtInScreen().frame, shownFrame = rows[t]!.frame.offsetBy(dx: 60, dy: 0)

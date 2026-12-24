@@ -1,5 +1,5 @@
 // The windows and readings script/bench-relayout.sh and script/bench-frames.sh use
-// (docs/geometry.md).
+// (docs/benchmarks.md).
 //
 //   kosmos-probe bench-windows <count> [display] [--colors] [--slow <ms>]
 //                                   Opens count windows on the display of that name, as
@@ -111,7 +111,7 @@ func epochNow() -> String { String(format: "%.6f", Date().timeIntervalSince1970)
 
     func reopen() -> Int? { closed.map { open($0) } }
 
-    /// Ordered out, the app keeps the window, as one closed and kept (docs/tree.md).
+    /// Ordered out, the app keeps the window, as one closed and kept (docs/tree-lifecycle.md).
     func hide(_ id: Int) { windows[id]?.orderOut(nil) }
 
     func show(_ id: Int) { windows[id]?.orderFrontRegardless() }

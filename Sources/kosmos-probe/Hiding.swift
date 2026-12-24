@@ -1,4 +1,4 @@
-// The holding Space and recovery (docs/hiding.md).
+// The holding Space and recovery (docs/evidence/holding-space.md).
 //
 //   kosmos-probe barrier [cycles]   Whether one bridged read returns only after earlier
 //                                   conceals and reveals have landed.

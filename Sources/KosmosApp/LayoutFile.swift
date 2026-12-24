@@ -5,7 +5,7 @@ import os
 
 private let layoutLog = Logger(subsystem: "io.github.st-eez.kosmos", category: "layout")
 
-/// The saved layout, beside the recovery record (docs/tree.md). Each write replaces the file
+/// The saved layout, beside the recovery record (docs/tree-lifecycle.md). Each write replaces the file
 /// whole by a rename, so a crash leaves the last one.
 enum LayoutFile {
     private struct Contents: Codable {

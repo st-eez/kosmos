@@ -51,7 +51,7 @@ and native tab pairing (`Tabs`).
     Each stale return sees the returns before it, so a workspace a profile brings back
     returns its windows in its own saved order.
   - A window its app orders out and keeps, as a closed NSWindowController window, parks
-    as a minimized one does, and its focus moves on as [focus.md](focus.md) says for a
+    as a minimized one does, and its focus moves on as [focus-paths.md](focus-paths.md) says for a
     window closed and kept. When the app orders it in again it opens as a new window does
     (`Session.reopen`): it leaves its parked place, joins the focused workspace or its
     rule's, and keeps the minimum size Kosmos learned for it ([geometry.md](geometry.md)). To the user a closed window

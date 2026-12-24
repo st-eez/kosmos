@@ -3,7 +3,7 @@ import Testing
 @testable import KosmosCore
 
 /// A focus keys a tile a shown floating window overlaps without bringing it forward, so the
-/// floating window stays on top (docs/focus.md).
+/// floating window stays on top (docs/focus-paths.md).
 @Test func aShownFloatingWindowOverlapsATile() {
     var s = Desk.session()
     _ = s.add(10); _ = s.add(11); _ = s.add(12, floating: true)

@@ -187,7 +187,7 @@ windows, saved layout across restarts, and native tabs, see
     - The fullscreen window takes the keyboard without coming forward over a floating
       window that overlaps it, as any tile does, at a focus in a direction, a hover or a
       switch back to its workspace, and a floating window focused comes up
-      ([focus.md](focus.md)). At a click, an app's activation or a new dialog, macOS brings
+      ([focus-paths.md](focus-paths.md)). At a click, an app's activation or a new dialog, macOS brings
       the clicked window, the app's key window or the dialog forward, and Kosmos adopts the
       focus. So the floating windows stay in reach after a click brings the fullscreen
       window over them. `fullscreen` toggled off asks for no focus, so they stay on top of
@@ -277,7 +277,7 @@ windows, saved layout across restarts, and native tabs, see
     temporary placement marks each floating window most recently focused, which its source
     calls a bug ("floating windows break mru").
   - Focusing a floating window raises it and centers the pointer on it as any focus does
-    ([focus.md](focus.md) and [focus-follows-mouse.md](focus-follows-mouse.md)).
+    ([focus-paths.md](focus-paths.md) and [focus-follows-mouse.md](focus-follows-mouse.md)).
   - Hyprland's `movefocus` looks among windows of the focused window's kind first: from a
     tile, the tiles beside it on that side, and the floating windows only when no tile is
     there; from a floating window, the floating windows by angle and distance

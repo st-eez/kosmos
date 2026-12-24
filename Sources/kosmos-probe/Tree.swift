@@ -1,5 +1,5 @@
 // Windows that leave and come back: native fullscreen, the key window's departure and native
-// tabs (docs/tree.md). Each uses windows of its own, in apps Kosmos does not manage.
+// tabs (docs/tree-lifecycle.md). Each uses windows of its own, in apps Kosmos does not manage.
 //
 //   kosmos-probe fullscreen [dry]   Which Space events report a window entering and leaving
 //                                   native fullscreen, and what Displays.isFullscreen reads

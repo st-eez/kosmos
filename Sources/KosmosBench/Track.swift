@@ -60,7 +60,7 @@ struct Summed {
 }
 
 /// A window a slide moves, from where it first showed in the step to where it settled, and
-/// how far along that line each frame showed it (docs/geometry.md: the slide mixes the two
+/// how far along that line each frame showed it (docs/benchmarks.md: the slide mixes the two
 /// frames' origins and sizes by one eased fraction).
 struct Track: Sendable {
     /// The palette index, or nil for the window of Steve's the run includes.
@@ -99,7 +99,7 @@ struct Track: Sendable {
 
     /// The fraction of the way that fits the window's pixels best, searched in steps of half
     /// a pixel from a whole way before the start to a whole way past the end, where a write
-    /// that lands before the transform following it shows the window (docs/geometry.md).
+    /// that lands before the transform following it shows the window (docs/benchmarks.md).
     /// Pixels of other windows count neither way, since a sliding window can pass under or
     /// over them, and neither do those along the frame's edges: the extents round the start
     /// and the end, so a window can show a row off the line between them, which would outweigh

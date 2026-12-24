@@ -1,7 +1,7 @@
 ------------------------------- MODULE Kosmos -------------------------------
 (***************************************************************************)
-(* Kosmos's workspace switch (docs/overview.md, section 4.3, and           *)
-(* docs/focus.md) at the level of its queues:                              *)
+(* Kosmos's workspace switch (docs/overview.md, section 4.3, docs/focus.md *)
+(* and docs/focus-paths.md) at the level of its queues:                    *)
 (*                                                                         *)
 (*   mq  the main actor's jobs: commands, barrier resumptions, observer    *)
 (*       reports. A job runs to completion.                                *)
@@ -190,7 +190,7 @@ CONSTANTS
                     \* until the worker has seen the raise done
     FloatOver,      \* with SplitQueue, a floating window may overlap the window a request names,
                     \* and then no raise follows the queue's key record, and the front app's
-                    \* window is keyed without a raise (docs/focus.md)
+                    \* window is keyed without a raise (docs/focus-paths.md)
     KeyOldFirst,    \* with SplitQueue, a key record can activate a background app with the window
                     \* key when the app was last front, while that is still its focused window, and
                     \* key the named window a step later (live)
@@ -939,7 +939,7 @@ WorkerRaise(a) ==
 \* while the app is front and the target is its focused window, so it never re-keys over
 \* a window the user chose since. The target is key then, so the raise keys nothing unless
 \* the user keys another window of the app before it lands. Unless PostRaiseEcho is "none"
-\* the worker records just before it. The ceiling docs/focus.md names: the worker finds the
+\* the worker records just before it. The ceiling docs/focus-paths.md names: the worker finds the
 \* app with its last key window before the app keys the named one (KeyOldFirst), skips
 \* the raise, and the window can stay behind its app's others (`lowTop`).
 IsPost(j) == s.kr[j.r] = "sent"

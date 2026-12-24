@@ -212,7 +212,7 @@
   locks its screen first.
 - The model can still change while locked, as when a window minimizes or returns, its app
   hides, or a report held before the lock is decided; the resync carries out those plans.
-- A tab switch ([tree.md](tree.md)) can create or destroy one of its two windows while locked. Every
+- A tab switch ([tree-lifecycle.md](tree-lifecycle.md)) can create or destroy one of its two windows while locked. Every
   order change of a candidate window is held with its time, creations and destroys too,
   and a window first seen while locked is watched until the unlock sweep admits it. At
   the unlock the changes are reported in the order they happened, each with its own time
@@ -350,9 +350,9 @@
   took 0.4 to 0.8 s (`kosmos-probe ax-search` at 174c067, since removed), so Kosmos leaves
   the case to the next Space change. Launches behind a fullscreen Space often enough to
   matter would call for it. A window the saved layout has holds its tile there until then,
-  unless the tree changes first ([tree.md](tree.md)).
+  unless the tree changes first ([tree-lifecycle.md](tree-lifecycle.md)).
 - At launch the saved layout puts each window it has back on its workspace as the sweep's
-  window is admitted ([tree.md](tree.md)). A window of a hidden workspace is concealed by a
+  window is admitted ([tree-lifecycle.md](tree-lifecycle.md)). A window of a hidden workspace is concealed by a
   batch of its own before any frame is written to it, so it never takes a tile of the shown
   workspace, and the shown workspace's windows keep their tiles. Until then it shows, as
   quit recovery showed it ([hiding.md](hiding.md)).

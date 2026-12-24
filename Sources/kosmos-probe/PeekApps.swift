@@ -1,4 +1,4 @@
-// The real apps' windows `kosmos-probe peek` shows (Peek.swift, docs/hiding.md). Kosmos manages
+// The real apps' windows `kosmos-probe peek` shows (Peek.swift, docs/evidence/holding-space.md). Kosmos manages
 // every regular app's standard window, and no rule leaves one out (docs/inventory.md), so the
 // probe lets Kosmos conceal each window it opens on a hidden workspace and peeks it out of
 // Kosmos's own holding Space. Kosmos leaves out the change events of a concealed window
@@ -354,7 +354,7 @@ extension Pixels {
         let page = directory.appending(path: "peek.html")
         guard (try? countPage(t0: t0).write(to: page, atomically: true, encoding: .utf8)) != nil else { return fail("the page was not written") }
         opened = openInBackground(chrome, arguments: ["--user-data-dir=\(directory.appending(path: "profile").path)", "--no-first-run", "--use-mock-keychain",
-                                                      // Chromium stops drawing an occluded window without these (docs/hiding.md).
+                                                      // Chromium stops drawing an occluded window without these (docs/evidence/holding-space.md).
                                                       "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
                                                       "--disable-background-timer-throttling",
                                                       "--no-default-browser-check", "--new-window", page.absoluteString],
