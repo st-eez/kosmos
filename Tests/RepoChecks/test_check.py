@@ -26,18 +26,29 @@ def load_check():
 
 
 CHECK = load_check()
+GIT_LOCAL_ENV_VARS = set(
+    subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
+) | {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
+
+def isolated_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in GIT_LOCAL_ENV_VARS}
+    if extra:
+        env.update(extra)
+    return env
 
 
 class CheckAndHooksTests(unittest.TestCase):
     def make_git_repo(self) -> tuple[tempfile.TemporaryDirectory, Path]:
         tmp = tempfile.TemporaryDirectory()
         root = Path(tmp.name)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, check=True)
-        subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True)
+        env = isolated_git_env()
+        subprocess.run(["git", "init", "-q"], cwd=root, env=env, check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=root, env=env, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=root, env=env, check=True)
         (root / "file.txt").write_text("v1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "file.txt"], cwd=root, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+        subprocess.run(["git", "add", "file.txt"], cwd=root, env=env, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, env=env, check=True)
         return tmp, root
 
     def write_stub(self, path: Path, body: str) -> None:
@@ -53,8 +64,7 @@ class CheckAndHooksTests(unittest.TestCase):
             log_file = aux / "runs.jsonl"
             counter = aux / "counter"
             self.write_stub(tools_dir / "fake-tool", "echo v1")
-            env = dict(os.environ)
-            env["PATH"] = f"{tools_dir}:{os.environ.get('PATH', '')}"
+            env = isolated_git_env({"PATH": f"{tools_dir}:{os.environ.get('PATH', '')}"})
             req = (("fake-tool", []), ("git", ["--version"]))
             stages = [("count", ["/bin/sh", "-c", f"echo ran >> '{counter}'"], False)]
 
@@ -82,12 +92,13 @@ class CheckAndHooksTests(unittest.TestCase):
             log_file = root / ".state" / "runs.jsonl"
             req = (("git", ["--version"]),)
             stages = [("mutate", ["/bin/sh", "-c", f"echo changed >> '{root}/file.txt'"], False)]
-            rc = CHECK.run_check(root, env=dict(os.environ), log_path=log_file, stages=stages, required_tools=req)
+            rc = CHECK.run_check(root, env=isolated_git_env(), log_path=log_file, stages=stages, required_tools=req)
             self.assertEqual(rc, 1)
 
     def test_pre_push_hook_enforces_exact_head_and_clean_tree(self) -> None:
         tmp, root = self.make_git_repo()
         with tmp, tempfile.TemporaryDirectory() as aux_dir:
+            env = isolated_git_env()
             hook = root / ".githooks" / "pre-push"
             hook.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(PRE_PUSH_PATH.resolve(), hook)
@@ -95,14 +106,14 @@ class CheckAndHooksTests(unittest.TestCase):
             # Stub bin/check to record invocations outside the repo and pass.
             marker = Path(aux_dir) / "check-ran"
             self.write_stub(root / "bin" / "check", f"echo ok > '{marker}'\nexit 0")
-            subprocess.run(["git", "add", ".githooks", "bin/check"], cwd=root, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "hooks"], cwd=root, check=True)
-            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-            prev = subprocess.check_output(["git", "rev-parse", "HEAD~1"], cwd=root, text=True).strip()
+            subprocess.run(["git", "add", ".githooks", "bin/check"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "hooks"], cwd=root, env=env, check=True)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True).strip()
+            prev = subprocess.check_output(["git", "rev-parse", "HEAD~1"], cwd=root, env=env, text=True).strip()
 
             # 1. Pushing an older commit while HEAD differs is rejected.
             p1 = subprocess.run(
-                [str(hook)], cwd=root, input=f"refs/heads/other {prev} refs/heads/other 0000\n",
+                [str(hook)], cwd=root, env=env, input=f"refs/heads/other {prev} refs/heads/other 0000\n",
                 text=True, capture_output=True,
             )
             self.assertNotEqual(p1.returncode, 0)
@@ -111,18 +122,18 @@ class CheckAndHooksTests(unittest.TestCase):
             # 2. Pushing HEAD with unstaged local edits is rejected.
             (root / "file.txt").write_text("dirty\n", encoding="utf-8")
             p2 = subprocess.run(
-                [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
+                [str(hook)], cwd=root, env=env, input=f"refs/heads/main {head} refs/heads/main 0000\n",
                 text=True, capture_output=True,
             )
             self.assertNotEqual(p2.returncode, 0)
             self.assertFalse(marker.exists())
-            subprocess.run(["git", "checkout", "--", "file.txt"], cwd=root, check=True)
+            subprocess.run(["git", "checkout", "--", "file.txt"], cwd=root, env=env, check=True)
 
             # 2b. Untracked file is rejected even when status.showUntrackedFiles=no.
-            subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=root, check=True)
+            subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=root, env=env, check=True)
             (root / "sneaky.swift").write_text("let sneaky = 1\n", encoding="utf-8")
             p2b = subprocess.run(
-                [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
+                [str(hook)], cwd=root, env=env, input=f"refs/heads/main {head} refs/heads/main 0000\n",
                 text=True, capture_output=True,
             )
             self.assertNotEqual(p2b.returncode, 0)
@@ -131,7 +142,7 @@ class CheckAndHooksTests(unittest.TestCase):
 
             # 3. Clean HEAD push runs bin/check and succeeds.
             p3 = subprocess.run(
-                [str(hook)], cwd=root, input=f"refs/heads/main {head} refs/heads/main 0000\n",
+                [str(hook)], cwd=root, env=env, input=f"refs/heads/main {head} refs/heads/main 0000\n",
                 text=True, capture_output=True,
             )
             self.assertEqual(p3.returncode, 0, p3.stderr)
@@ -139,11 +150,11 @@ class CheckAndHooksTests(unittest.TestCase):
 
             # 3b. Post-check revalidation rejects a tree that became dirty before push completed.
             self.write_stub(root / "bin" / "check", f"echo late > '{root}/late.txt'\nexit 0")
-            subprocess.run(["git", "add", "bin/check"], cwd=root, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", "mutating check stub"], cwd=root, check=True)
-            head2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+            subprocess.run(["git", "add", "bin/check"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "mutating check stub"], cwd=root, env=env, check=True)
+            head2 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, env=env, text=True).strip()
             p3b = subprocess.run(
-                [str(hook)], cwd=root, input=f"refs/heads/main {head2} refs/heads/main 0000\n",
+                [str(hook)], cwd=root, env=env, input=f"refs/heads/main {head2} refs/heads/main 0000\n",
                 text=True, capture_output=True,
             )
             self.assertNotEqual(p3b.returncode, 0)
@@ -153,11 +164,101 @@ class CheckAndHooksTests(unittest.TestCase):
             marker.unlink()
             zero = "0" * 40
             p4 = subprocess.run(
-                [str(hook)], cwd=root, input=f"(delete) {zero} refs/heads/old {head2}\n",
+                [str(hook)], cwd=root, env=env, input=f"(delete) {zero} refs/heads/old {head2}\n",
                 text=True, capture_output=True,
             )
             self.assertEqual(p4.returncode, 0, p4.stderr)
             self.assertFalse(marker.exists())
+
+    def test_pre_push_dry_run_from_linked_worktree_isolates_fixture_git_ops(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            env = isolated_git_env()
+            remote = base / "remote.git"
+            main_repo = base / "main"
+            wt = base / "linked-wt"
+
+            subprocess.run(["git", "init", "--bare", "-q", str(remote)], env=env, check=True)
+            subprocess.run(["git", "init", "-q", str(main_repo)], env=env, check=True)
+            subprocess.run(["git", "config", "user.name", "Outer Sentinel"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "config", "user.email", "outer@example.com"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "config", "core.hooksPath", ".githooks"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=main_repo, env=env, check=True)
+
+            hook = main_repo / ".githooks" / "pre-push"
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(PRE_PUSH_PATH.resolve(), hook)
+            hook.chmod(0o755)
+            log_file = base / "push-check-runs.jsonl"
+            # Run the real bin/check module on a cache miss, invoking test_check's make_git_repo().
+            self.write_stub(
+                main_repo / "bin" / "check",
+                "exec python3 -c '\n"
+                "import importlib.machinery, importlib.util, sys\n"
+                "from pathlib import Path\n"
+                f"loader = importlib.machinery.SourceFileLoader(\"c\", \"{CHECK_PATH}\")\n"
+                "spec = importlib.util.spec_from_loader(\"c\", loader)\n"
+                "mod = importlib.util.module_from_spec(spec)\n"
+                "loader.exec_module(mod)\n"
+                "stages = [(\"repo rule tests\", [\"python3\", \"-m\", \"unittest\", \"discover\", "
+                f"\"-s\", \"{ROOT}/Tests/RepoChecks\", \"-p\", \"test_check.py\", "
+                "\"-k\", \"test_check_fails_when_tree_mutates_during_run\"], False)]\n"
+                f"sys.exit(mod.run_check(Path.cwd(), log_path=Path(\"{log_file}\"), "
+                "stages=stages, required_tools=((\"git\", [\"--version\"]),)))\n"
+                "'",
+            )
+            subprocess.run(["git", "add", ".githooks/pre-push", "bin/check"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "worktree", "add", "-q", "-b", "feat", str(wt)], cwd=main_repo, env=env, check=True)
+
+            wt_head_before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=wt, env=env, text=True).strip()
+            wt_git_dir = subprocess.check_output(
+                ["git", "rev-parse", "--absolute-git-dir"], cwd=wt, env=env, text=True
+            ).strip()
+            push = subprocess.run(
+                ["git", "push", "--dry-run", "origin", "HEAD"],
+                cwd=wt,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(push.returncode, 0, f"stdout={push.stdout}\nstderr={push.stderr}")
+            self.assertTrue(log_file.is_file())
+
+            # Also verify direct test execution isolates itself even when GIT_DIR points at the outer worktree.
+            direct_env = dict(env)
+            direct_env["GIT_DIR"] = wt_git_dir
+            direct = subprocess.run(
+                [
+                    "python3", "-m", "unittest", "discover",
+                    "-s", str(ROOT / "Tests" / "RepoChecks"),
+                    "-p", "test_check.py",
+                    "-k", "test_check_fails_when_tree_mutates_during_run",
+                ],
+                cwd=wt,
+                env=direct_env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(direct.returncode, 0, f"stdout={direct.stdout}\nstderr={direct.stderr}")
+
+            # Outer config, HEAD, and index/status must be completely untouched.
+            self.assertEqual(
+                subprocess.check_output(["git", "config", "--get", "user.name"], cwd=main_repo, env=env, text=True).strip(),
+                "Outer Sentinel",
+            )
+            self.assertEqual(
+                subprocess.check_output(["git", "config", "--get", "user.email"], cwd=main_repo, env=env, text=True).strip(),
+                "outer@example.com",
+            )
+            self.assertEqual(
+                subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=wt, env=env, text=True).strip(),
+                wt_head_before,
+            )
+            self.assertEqual(
+                subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=wt, env=env, text=True),
+                "",
+            )
 
     def test_doctor_requires_exact_version_and_cli_success(self) -> None:
         with tempfile.TemporaryDirectory() as td:

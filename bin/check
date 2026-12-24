@@ -29,10 +29,11 @@ REQUIRED_TOOLS: tuple[tuple[str, list[str]], ...] = (
 ENV_KEY_RE = re.compile(r"^(?:DEVELOPER_DIR|SDKROOT|SWIFT.*|SWIFTLINT.*)$")
 
 
-def tree_hash(root: Path) -> str:
+def tree_hash(root: Path, env: dict[str, str] | None = None) -> str:
     out = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
         cwd=root,
+        env=env,
     )
     h = hashlib.sha256()
     for rel in sorted(p for p in out.decode("utf-8").split("\0") if p):
@@ -154,13 +155,27 @@ def run_check(
     required_tools: tuple[tuple[str, list[str]], ...] = REQUIRED_TOOLS,
 ) -> int:
     run_env = dict(os.environ if env is None else env)
+    # Strip repo-local git hook env vars (such as GIT_DIR) so nested git commands in tests
+    # target their own cwd rather than the outer repository invoking bin/check.
+    git_bin = shutil.which("git", path=run_env.get("PATH", ""))
+    if git_bin:
+        local_vars = subprocess.run(
+            [git_bin, "rev-parse", "--local-env-vars"],
+            env=run_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        if local_vars.returncode == 0:
+            for var in local_vars.stdout.split():
+                run_env.pop(var, None)
     tool_fp, missing = toolchain_fingerprint(run_env, required_tools=required_tools)
     if missing or tool_fp is None:
         print(f"check: missing required tool(s): {', '.join(missing)}", file=sys.stderr)
         return 1
 
     log = log_path if log_path is not None else runs_file(run_env)
-    before = tree_hash(root)
+    before = tree_hash(root, run_env)
     key = cache_key(before, tool_fp)
     if not force:
         hit = last_passed(log, key)
@@ -179,7 +194,7 @@ def run_check(
                 break
 
     wall = round(time.monotonic() - t0, 1)
-    after = tree_hash(root)
+    after = tree_hash(root, run_env)
     tree_changed = after != before
     result = "failed" if not ok else ("tree-changed" if tree_changed else "passed")
     record_run(log, {
