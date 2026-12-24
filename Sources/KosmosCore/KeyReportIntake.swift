@@ -79,9 +79,9 @@ public struct KeyReportIntake: Sendable {
         public var launchedSinceEmptyWorkspaceKeyed: (Int32) -> Bool
         /// Whether the window's workspace is on the currently focused display (docs/focus.md).
         public var onFocusedDisplay: (WindowID) -> Bool
-        /// True while Kosmos is concealing an app or within the brief settle window after,
-        /// when macOS automatically activates the next regular app in Z-order.
-        public var concealFallback: (ContinuousClock.Instant) -> Bool
+        /// Start instant of the active or recently ended conceal window covering `stamp`, or nil
+        /// outside it. During this window, macOS can auto-activate another regular app in Z-order.
+        public var concealFallbackStart: (ContinuousClock.Instant) -> ContinuousClock.Instant?
         /// What makes a change the given app made at the given stamp the user's, or nil when no
         /// input of his could have (OwnInput).
         public var userCause: (Int32, ContinuousClock.Instant) -> OwnInput.Cause?
@@ -96,7 +96,7 @@ public struct KeyReportIntake: Sendable {
                     userPressedJustBefore: @escaping () -> Bool,
                     launchedSinceEmptyWorkspaceKeyed: @escaping (Int32) -> Bool,
                     onFocusedDisplay: @escaping (WindowID) -> Bool = { _ in true },
-                    concealFallback: @escaping (ContinuousClock.Instant) -> Bool = { _ in false },
+                    concealFallbackStart: @escaping (ContinuousClock.Instant) -> ContinuousClock.Instant? = { _ in nil },
                     userCause: @escaping (Int32, ContinuousClock.Instant) -> OwnInput.Cause?,
                     note: @escaping (Note) -> Void) {
             self.workspace = workspace
@@ -114,7 +114,7 @@ public struct KeyReportIntake: Sendable {
             self.userPressedJustBefore = userPressedJustBefore
             self.launchedSinceEmptyWorkspaceKeyed = launchedSinceEmptyWorkspaceKeyed
             self.onFocusedDisplay = onFocusedDisplay
-            self.concealFallback = concealFallback
+            self.concealFallbackStart = concealFallbackStart
             self.userCause = userCause
             self.note = note
         }
@@ -358,9 +358,12 @@ public struct KeyReportIntake: Sendable {
             // macOS or an app fronted an app with no key window on an empty workspace: the
             // empty workspace keys its window again, so Cmd-Q reaches no app. After a click, a
             // Command-Tab or an app's launch it is the user's choice, unless this activation is
-            // macOS's fallback right after Kosmos hid an outgoing app (docs/focus.md).
+            // macOS's hide fallback with no user press after the conceal began (docs/focus.md).
+            let hideFallback = facts.concealFallbackStart(report.received).map { start in
+                facts.userCause(report.reporter, report.received)?.isUserPressAfter(start, at: report.received) != true
+            } == true
             guard report.key == .noWindow, report.reporter != ownApp, facts.intent == .noWindow,
-                  facts.concealFallback(report.received)
+                  hideFallback
                       || (!facts.userPressedJustBefore() && !facts.launchedSinceEmptyWorkspaceKeyed(report.reporter))
             else { return .none }
             return .keyEmptyWorkspaceAgain(app: report.reporter)
@@ -371,19 +374,14 @@ public struct KeyReportIntake: Sendable {
         case .adopt(let window):
             // While Kosmos hides an outgoing app (especially when switching to an empty workspace
             // where Kosmos's accessory EmptyWorkspaceWindow is key), macOS automatically activates
-            // the next regular app in Z-order. Reject that fallback activation unless the user
-            // directly clicked inside that app.
-            if facts.concealFallback(report.received), report.key != facts.intent,
-               facts.intent == .noWindow || !facts.onFocusedDisplay(window) {
-                let directClick: Bool = if case .inApp(.click, _) = facts.userCause(report.reporter, report.received) {
-                    true
-                } else {
-                    false
-                }
-                if !directClick {
-                    if report.miss == .accept { return .none }
-                    return .requestFocus(retry: false)
-                }
+            // the next regular app in Z-order. Reject that fallback unless a user press occurred
+            // after the conceal began.
+            if let concealStart = facts.concealFallbackStart(report.received), report.key != facts.intent,
+               facts.intent == .noWindow || !facts.onFocusedDisplay(window),
+               facts.userCause(report.reporter, report.received)?.isUserPressAfter(concealStart, at: report.received) != true {
+                if report.miss == .accept { return .none }
+                facts.note(.notTheUsers(report))
+                return .requestFocus(retry: false)
             }
             // A window on another display keyed with no input of the user's does not pull focus
             // off the user's active display (docs/focus.md). On Miss.accept the retry already

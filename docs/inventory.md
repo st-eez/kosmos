@@ -320,7 +320,15 @@
     its last read. A window its app reopens, or a tab dragged out of its group, is placed
     by that title.
 - A window with another subrole, as AXDialog, AXSystemDialog, AXFloatingWindow or AXUnknown,
-  stays unmanaged. Kosmos never tiles it, and it stays where its app puts it. Of AeroSpace's
+  stays unmanaged. Kosmos never tiles it, and it stays where its app puts it. One macOS
+  AppKit quirk applies to concealed standard windows: while a standard window is minimized
+  (`AXMinimized == true`) or its app is hidden (`NSRunningApplication.isHidden == true`),
+  AppKit reports `AXDialog` as `kAXSubroleAttribute`. To preserve admission across a v2
+  handover without flashing concealed windows, `Inventory.setAX` treats a window as standard
+  when `isKnownStandardWhileConcealed` confirms Kosmos already owns it (an adopted
+  minimized window, or a window of an adopted hidden app present in the saved layout), and
+  `Inventory.appHidden` re-reads unmanaged candidates via `readAX` whenever an app unhides
+  (matching unminimize). Of AeroSpace's
   71 dumps of windows at level 0 of regular apps, 17 report another subrole: 13 popups, such
   as Chrome's find bar, Xcode's Open Quickly and Emacs's child frames; qutebrowser's main
   window with its decorations off; and 3 dialogs, Xcode's Settings (AXDialog), Transmission's

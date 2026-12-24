@@ -82,10 +82,10 @@
   test of the fullscreen button misled on Activity Monitor, VS Code and VLC, and a rule
   keeps an app's windows tiled when it does. A dialog its app lets be resized, as System
   Settings, floats only by a rule, as in [sample-config.toml](sample-config.toml).
-- `animations` is on by default, as in Omarchy: windows slide to the frames a relayout
-  gives them, and new windows slide from where their app shows them or pop in when it has
-  not shown them yet ([geometry.md](geometry.md)). `animations = false` turns both off, and
-  a reload that turns them off ends every slide at once.
+- `animations` is off by default (`false`): slide animations were removed when macOS 27.3
+  disabled bridged Space transforms ([geometry.md](geometry.md)). Setting
+  `animations = true` is accepted for config compatibility and shows a status-menu note
+  that slide animations are unavailable.
 - `include` names files in the config's directory, by file name alone, whose top-level
   keys join the config's, as Hyprland's `source` brings an Omarchy theme's colors into its
   config. The files are checked with the same schema. A key set in two files is an error,

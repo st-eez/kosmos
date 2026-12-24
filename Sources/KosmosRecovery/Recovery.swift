@@ -40,6 +40,20 @@ public enum Recovery {
         }
     }
 
+    /// `NSRunningApplication(processIdentifier:)` can transiently return nil for a live app
+    /// (docs/inventory.md), so fall back to `NSWorkspace.shared.runningApplications`.
+    public static func runningApp(_ pid: Int32) -> NSRunningApplication? {
+        NSRunningApplication(processIdentifier: pid)
+            ?? NSWorkspace.shared.runningApplications.first { $0.processIdentifier == pid }
+    }
+
+    /// True only when the app is confirmed terminated or the kernel reports ESRCH, so a
+    /// transient LaunchServices nil never drops a live app from hiding or recovery.
+    public static func isProcessGone(_ pid: Int32) -> Bool {
+        if let app = runningApp(pid) { return app.isTerminated }
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
     /// kosmos-guardian's exit status after an attempt, or nil to retry until `deadline`.
     public static func guardianExit(after outcome: Outcome?, at now: ContinuousClock.Instant,
                                     retryingUntil deadline: ContinuousClock.Instant) -> Int32? {
@@ -111,33 +125,80 @@ public enum Recovery {
         return .restored(apps: restoredApps, windows: restoredWindows)
     }
 
+    enum AppState: Equatable {
+        case gone
+        case lookupFailed
+        case running(hidden: Bool)
+    }
+
     private static func unhide(apps: [ProcessIdentity]) -> (restored: Int, stillHidden: Set<ProcessIdentity>) {
-        var pending: [(identity: ProcessIdentity, app: NSRunningApplication)] = []
-        for identity in apps {
-            guard let app = NSRunningApplication(processIdentifier: identity.pid), !app.isTerminated, app.isHidden else {
-                continue
+        unhide(
+            apps: apps,
+            appState: { identity in
+                guard ProcessIdentity.of(identity.pid) == identity else { return .gone }
+                guard let app = runningApp(identity.pid) else { return .lookupFailed }
+                if app.isTerminated { return .gone }
+                return .running(hidden: app.isHidden)
+            },
+            unhide: { identity in
+                _ = runningApp(identity.pid)?.unhide()
+            },
+            sleep: { interval in
+                RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: interval / .seconds(1)))
             }
-            _ = app.unhide()
-            pending.append((identity, app))
-        }
-        guard !pending.isEmpty else { return (0, []) }
+        )
+    }
+
+    /// Sends `unhide` to every live recorded app regardless of its current `isHidden` state so a
+    /// pending hide on a stalled app is cancelled before it resumes, and keeps any live app whose
+    /// LaunchServices lookup fails in `stillHidden` so the recovery record is never cleared early.
+    static func unhide(
+        apps: [ProcessIdentity],
+        appState: (ProcessIdentity) -> AppState,
+        unhide sendUnhide: (ProcessIdentity) -> Void,
+        pollInterval: Duration = .milliseconds(5),
+        timeout: Duration = .milliseconds(500),
+        sleep: (Duration) -> Void = { _ in }
+    ) -> (restored: Int, stillHidden: Set<ProcessIdentity>) {
+        var pending: [ProcessIdentity] = []
+        var unconfirmed: Set<ProcessIdentity> = []
         var restored = 0
-        let deadline = ContinuousClock.now + .milliseconds(500)
-        while !pending.isEmpty {
-            pending.removeAll { entry in
-                if entry.app.isTerminated || !entry.app.isHidden {
+        for identity in apps {
+            switch appState(identity) {
+            case .gone:
+                continue
+            case .lookupFailed:
+                unconfirmed.insert(identity)
+            case .running(let isHidden):
+                sendUnhide(identity)
+                if isHidden {
+                    pending.append(identity)
+                } else {
                     restored += 1
-                    return true
                 }
-                return false
             }
-            if pending.isEmpty || ContinuousClock.now >= deadline { break }
-            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.005))
         }
-        for entry in pending {
-            recoveryLog.error("recovery could not confirm unhide of pid \(entry.identity.pid)")
+        if !pending.isEmpty {
+            let deadline = ContinuousClock.now + timeout
+            while !pending.isEmpty {
+                pending.removeAll { identity in
+                    switch appState(identity) {
+                    case .gone, .running(hidden: false):
+                        restored += 1
+                        return true
+                    case .lookupFailed, .running(hidden: true):
+                        return false
+                    }
+                }
+                if pending.isEmpty || ContinuousClock.now >= deadline { break }
+                sleep(pollInterval)
+            }
+            for identity in pending {
+                recoveryLog.error("recovery could not confirm unhide of pid \(identity.pid)")
+                unconfirmed.insert(identity)
+            }
         }
-        return (restored, Set(pending.map(\.identity)))
+        return (restored, unconfirmed)
     }
 
     private static func unminimize(windows: [RecoveryRecord.MinimizedWindow], pid: Int32) -> [RecoveryRecord.MinimizedWindow] {

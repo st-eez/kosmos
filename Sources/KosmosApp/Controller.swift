@@ -490,11 +490,18 @@ final class Controller {
                 if batch.number == self.order.lastNumber {
                     // Hiding the outgoing regular app while switching to an empty workspace causes
                     // macOS to activate another regular app (e.g. Finder or another display's app).
-                    // Re-key Kosmos's empty workspace window if focus left Kosmos.
+                    // Re-key Kosmos's empty workspace window unless user input after the conceal
+                    // began chose the front app.
                     if self.session.intent == .noWindow,
-                       (timing.hiddenApps > 0 || timing.minimizedWindows > 0),
-                       kosmos_front_pid() != getpid() {
-                        self.requestFocus(.noWindow)
+                       let concealStart = timing.concealStarted,
+                       (timing.hiddenApps > 0 || timing.minimizedWindows > 0) {
+                        let front = kosmos_front_pid()
+                        let now = ContinuousClock.now
+                        let userChoseFront = front != getpid()
+                            && self.userCause(of: front, at: now)?.isUserPressAfter(concealStart, at: now) == true
+                        if front != getpid(), !userChoseFront {
+                            self.requestFocus(.noWindow)
+                        }
                     }
                     self.bringFloatingHome()
                 }

@@ -31,6 +31,20 @@ public struct OwnInput: Sendable {
         /// The tap is missing or hears nothing, so every change counts as the user's, as
         /// before the tap.
         case unheard
+
+        /// True when this cause comes from a real user press recorded strictly after `start`.
+        /// `.unheard` (Input Monitoring off) returns false so macOS hide-fallback activations
+        /// are still rejected without an input tap.
+        public func isUserPressAfter(_ start: ContinuousClock.Instant, at stamp: ContinuousClock.Instant) -> Bool {
+            switch self {
+            case .inApp(_, let ago):
+                stamp - ago > start
+            case .opener(_, let ago, let beforeLaunch):
+                !beforeLaunch && stamp - ago > start
+            case .unheard:
+                false
+            }
+        }
     }
 
     /// A press into the app counts this long. No measurement chose it. Chrome keyed its first

@@ -208,7 +208,10 @@
     two copies of a key carry the same event time, measured on Steve's typing the same
     day, so a key down of the user's the session tap heard and the annotated tap never did
     is a hotkey's (`OwnInput.Press.hotkey`), as a launcher's, such as Raycast's app
-    hotkeys, or one of Kosmos's, with or without modifiers. Each of 319 key downs of
+    hotkeys, with or without modifiers. Carbon hotkeys handled by Kosmos itself are
+    recorded via `OwnInput.heardOwnHotkey` and excluded from `Press.hotkey`, so pressing a
+    workspace binding such as Opt-Tab is never mistaken for a launcher hotkey activating an
+    unrelated app. Each of 319 key downs of
     Steve's reached a probe's annotated tap from 4.1 ms before its session tap to the same
     moment, on one run loop, so a key with no annotated copy 10 ms after it is a hotkey's.
     That is judged when Kosmos decides, not at the activation's stamp: Raycast activated
@@ -541,8 +544,15 @@
     workspace, fronted Finder, and Cmd-Q quit it; the report of no key window from Finder
     repeated the empty workspace's and went unnoticed. After a key press or a click in the
     last second such a report is the user's choice and stays, as is an app launched since
-    the empty workspace window became key, which activates before its first window. With
-    neither, macOS or the app fronted it, and Kosmos keys the empty workspace window again.
+    the empty workspace window became key, which activates before its first window. The one
+    exception is macOS's hide fallback right after Kosmos hides an outgoing regular app
+    (`Hiding.concealFallbackStart`): because Kosmos is an accessory app, hiding the outgoing
+    app causes macOS to auto-activate the next regular app in Z-order (such as Finder or a
+    window on another display). During a conceal and for 200 ms after, any activation
+    without a user press strictly after the conceal began (`OwnInput.Cause.isUserPressAfter`)
+    is rejected and logged, and Kosmos keys the empty workspace window again. With neither
+    user input nor a launch, macOS or the app fronted it, and Kosmos keys the empty workspace
+    window again.
   - The kill switch guards the call like any private call, and a crash inside it turns the
     path off. The wrong window count judges only key records to other apps' windows, so
     that trigger leaves the empty workspace's window keyed privately. After a crash the

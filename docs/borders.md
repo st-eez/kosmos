@@ -189,9 +189,13 @@ state, and during a slide the frame the slide shows the window at.
 - The border shows on the display that holds the largest part of its window, cut to that
   display, so it never shows on a display the window is not on. At a display's edge it
   is cut there, as the window is.
-- During a slide ([geometry.md](geometry.md)), the border follows the frame the slide
-  shows the window at, as of the display frame its display's link last stepped
-  (`Slides.shown`), at that frame's alpha, so a pop fades it in and scales its frame with
+- **Historical slide border design (removed on macOS 27.3+):** Slide animations and
+  `Slides.swift` were removed when macOS 27.3 disabled bridged Space transforms, so borders
+  now follow WindowServer rows directly through `BorderPool` without ready/handed slide
+  windows. The notes below record the removed slide-border behavior and measurements:
+  During a slide ([geometry.md](geometry.md)), the border followed the frame the slide
+  showed the window at, as of the display frame its display's link last stepped
+  (`Slides.shown`), at that frame's alpha, so a pop faded it in and scaled its frame with
   the window, at the same line width. Its window then covers its display, and each display
   frame moves only the ring's layer, off the main actor, which took a fourth of the time
   that moving the window did (both below). The border stays in the desktop Space, out of the

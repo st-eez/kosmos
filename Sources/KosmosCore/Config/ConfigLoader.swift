@@ -108,7 +108,7 @@ private struct ConfigDecoder {
             }
         }
         if let entry = root["animations"] {
-            config.animations = boolean(entry.value, path.key(entry.key)) ?? true
+            config.animations = boolean(entry.value, path.key(entry.key)) ?? false
         }
         if let entry = root["monitors"] {
             config.monitors = monitors(entry.value, path.key(entry.key))

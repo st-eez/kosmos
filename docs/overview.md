@@ -49,8 +49,8 @@ file writes and menu bar redraws off the switch path, and never lose a hidden wi
 | --- | --- | --- |
 | Window geometry | Accessibility on one worker thread per app; batched, deduplicated writes with generation ids; one read-back per batch | A shared thread pool, where one hung app stalls every relayout |
 | Discovery | Inventory keyed by WindowServer window id, fed by SkyLight window notifications and per-app AX observers; reconcile only the app an event names; a 0.1 ms SkyLight sweep at launch, on a Space change and after an unlock or wake, as a backstop, with no timer (as yabai and rift) | Full discovery after commands: CPU on every switch, and the lock screen looks like every window closed |
-| Hiding | Hidden windows gain membership in one concealed holding Space created once per session. A switch is two batched bridged operations, confirmed by direct reads of the holding Space, with one bridged read as the barrier when the reads do not show them within 10 ms | One macOS Space per workspace, which hides windows from Accessibility and binds workspaces to displays. Corner parking, which keeps hidden apps rendering and leaves a visible sliver |
-| Recovery | A memory-mapped record of owned Space ids and first-hide window records, with no fsync, and a separate guardian executable in its own process group that Kosmos watches and respawns | A journal rewritten on every switch |
+| Hiding | Hybrid concealment through public macOS APIs: whole-app `NSRunningApplication.hide()` / `.unhide()` when an app has no visible windows, and `kAXMinimizedAttribute` for split apps with windows on both shown and hidden workspaces (macOS 27.3 disabled private bridged Space operations) | One macOS Space per workspace, which hides windows from Accessibility and binds workspaces to displays. Corner parking, which keeps hidden apps rendering and leaves a visible sliver |
+| Recovery | A version-2 memory-mapped record of Kosmos-hidden app identities and Kosmos-minimized split-app window ids, with no fsync, and a separate guardian executable in its own process group that Kosmos watches and respawns | A journal rewritten on every switch |
 | Focus | Private window-targeted focus in every case: inside the front app, AXRaise the window on its app's worker; for a background app, front the process and post one mouse-down key record far off the window. A serial focus queue off the main thread, with generations and read-back | Public `activate`, which names no window and chose the wrong one in every trial on the development Mac |
 | Empty workspace | Key an invisible window of Kosmos's own | Nothing, which leaves keystrokes going to the hidden window. Finder with no window brought forward, which keys a concealed Finder window |
 | Tree | Per-workspace roots, fractional weights, normalization after every mutation, a pure layout function with sway's gap arithmetic, a frame-write filter, and parked windows with restore hints | Pixel weights and per-state containers |
@@ -60,7 +60,7 @@ file writes and menu bar redraws off the switch path, and never lose a hidden wi
 | Config | TOML with a strict schema, all-or-nothing reload, diagnostics with file, line and key path, a `check` command, and built-in display profiles | Lua in process, shell scripts, Swift source |
 | Status item | AppKit, a static square icon, the menu built when opened, never written on the command path, optional removal | A SwiftUI `MenuBarExtra` with a live label |
 | Modifier drags | An active event tap for the left and right buttons at the annotated session location, each event decided on the tap's thread from WindowServer's hit test | `NSEvent` global monitors, which cannot keep an event from the app. A hit test of the model's frames, which knows no stacking order and would take a click on a panel over a tile |
-| Borders | A click-through window of Kosmos's own per bordered window, ordered directly below it, drawn by Core Animation from the model's frames, focus and slides | JankyBorders, a separate process drawing from WindowServer's events, which knows no workspace or slide |
+| Borders | A click-through window of Kosmos's own per bordered window, ordered directly below it, drawn by Core Animation from the model's frames and focus | JankyBorders, a separate process drawing from WindowServer's events, which knows no workspace |
 
 ## 4. Architecture
 
@@ -85,18 +85,13 @@ file writes and menu bar redraws off the switch path, and never lose a hidden wi
 
 | Context | Owns | Never does |
 | --- | --- | --- |
-| Main actor | The model (inventory, workspaces, trees, focus intent), command execution, layout, hotkey dispatch, the bar snapshot, a slide's start and end with their bridged sends (below), the border windows | AX calls, any other bridged Space operation, waiting on another process beyond the reads listed below, file syncs, process launches, any work at each display frame |
-| One AX worker per app (an actor with a custom executor on the app's run loop) | That app's AX elements, frame writes and reads, the raise that keys a window of the front app, and the raise after a key record. Its observer runs on a second thread, which stamps each focus notification and checks the front process in its callback | Touch the model directly |
+| Main actor | The model (inventory, workspaces, trees, focus intent), command execution, layout, hotkey dispatch, the bar snapshot, serialized hybrid reveal/focus/conceal coordination (`Hiding`), the border windows | AX calls, waiting on another process beyond the reads listed below, file syncs, process launches |
+| One AX worker per app (an actor with a custom executor on the app's run loop) | That app's AX elements, frame writes and reads, `kAXMinimizedAttribute` writes for split-app concealment, the raise that keys a window of the front app, and the raise after a key record. Its observer runs on a second thread, which stamps each focus notification and checks the front process in its callback | Touch the model directly |
 | Focus queue, serial | Front-process calls and key records, generation checks, the already key check | Wait on a worker longer than 30 ms |
-| Bridge queue, serial | The bridged Space operations of hiding and recovery, the reads that confirm them, the barrier read, and creating the Spaces windows slide in | Run past its time budget |
 | IPC queue | Socket I/O | Block the main actor |
 | Bar queue (`kosmos.bar`), serial | The Mach sends of snapshots to ZenithBar and their retry | Block the main actor |
 | SkyLight notification callback | Copy the payload and hand it to the main actor | Anything else |
 | Inventory read queue, serial | The rows WindowServer gives for window events, one query for each main run loop turn's events, and the sweep's reads, in order | Change the inventory |
-| Slide link thread (`kosmos.slide.links`), a run loop of its own | The display links that step slides: it adds and invalidates them, and each callback hands its display frame to the frames queue | Wait on WindowServer or on the main actor |
-| Slide frames queue (`kosmos.slide.frames`), serial | Each display frame of every display's slides: the step, the Space transforms and alphas, and the sliding windows' rings, the layers of border windows the main actor handed it ([borders.md](borders.md)) | Change the model, or a border window's frame, order, level or color |
-| Slide queue (`kosmos.slide`), serial | The reads of sliding windows' rows until their writes land, and the Space transform sent for each new frame they find | Change the model |
-| Pool check queue (`kosmos.slide.pool`), serial | The barrier and the read that show a slide's window out of its Space before the Space goes back to the pool | Change the pool, which the main actor holds |
 | Border queue (`kosmos.borders`), serial | The reads of a border's Spaces and its window's, and the move of the border to its window's Space on Kosmos's own connection ([borders.md](borders.md)) | Set a border's frame or order, which the main actor does |
 
 The main actor never waits on a worker, as each call from it to one is an `await` in a
@@ -117,37 +112,28 @@ known of their cost:
 | WindowServer's hit test (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`) and the display under a point (`CGGetDisplaysWithPoint`) | Each left mouse down, the hit test only with mouse follows focus on | Unmeasured |
 | The displays (`NSScreen`, `DisplayIdentity`), the session dictionary (`CGSessionCopyCurrentDictionary`) and the permission checks | Launch and each display change; the dictionary every 5 s while locked and at each Secure Input change while it is on; the permissions at a config load and twice a second while the setup window shows | Unmeasured |
 
-Bridged Space operations do not run on the bridge queue alone. A slide's go out from three
-places: the main actor adds the window to a Space of the pool, the frames queue sets the
-Space's transform and alpha at each display frame and takes the window out when the slide
-runs to its end, and the slide queue sets the transform for each new frame its reads find
-([geometry.md](geometry.md)). The main actor takes the window out of a slide it ends. The
-limit: each goes to WindowManager.app as the bridge queue's do, and whether a send waits on
-WindowManager.app while it is busy is unmeasured. The `slide frames` log line gives the time
-each display's frames took, the sends included. The sends go out while the bridge queue
-sends its batches, to other Spaces.
-
 ### 4.3 A workspace switch
 
 1. A hotkey or socket command arrives. The main actor updates the model: the new visible
    workspace with a new switch generation, and a focus intent with a new focus generation.
 2. The incoming workspace was laid out while hidden, so its frames are usually current.
    The frame ledger leaves out each target a window already has or was already sent, with
-   no read from WindowServer, and only changed frames go to their apps' workers. When a
-   window to reveal has a write on its way, as each window of the workspace a moved window
-   joins does, it slides from its old tile, and so does the moved window from where it
-   shows ([hiding.md](hiding.md)). A window to reveal that does not slide, as with
-   animations off, holds the batch until a row shows its write, 1 s after the write at
-   most, and a moved window that stays on its display and does not slide is concealed at
-   the command and revealed with them. A window the batch conceals is written after it.
-3. The bridge queue sends the reveal of the incoming windows and the conceal of the
-   outgoing windows back to back, then reads the holding Space until it shows them done.
-   Revealing first shows windows of both workspaces for the length of one bridged
-   operation; concealing first would show an empty desktop for the same time.
-4. Once the reads confirm the target window is revealed, and the switch generation is
-   still current, the focus queue fronts the target, or Kosmos's own invisible window for an
-   empty workspace, and reads back the key window. The main actor shows the incoming
-   windows' borders after the focus request ([borders.md](borders.md)).
+   no read from WindowServer, and only changed frames go to their apps' workers. A batch
+   whose revealed windows have writes still landing waits in `BatchOrder` until rows show
+   them (up to 1 s), and a window the batch conceals is written after it.
+3. `Hiding` runs a serialized three-phase job:
+   - **Phase 1 (Reveal):** for any hidden app transitioning to split mode, minimizes its
+     still-hidden sibling windows while the app is still hidden (zero flash), then unhides
+     incoming apps (`NSRunningApplication.unhide()`) and unminimizes incoming split windows
+     (`kAXMinimizedAttribute = false`).
+   - **Phase 2 (Focus):** if this batch is still the newest switch, the focus queue fronts
+     the incoming target (or Kosmos's own `EmptyWorkspaceWindow` for an empty workspace)
+     before outgoing apps hide so macOS does not activate an arbitrary fallback app.
+   - **Phase 3 (Conceal):** publishes the updated v2 recovery record before sending
+     `NSRunningApplication.hide()` for whole-app outgoing apps and `kAXMinimizedAttribute = true`
+     for split-app outgoing windows, confirming each and retaining unconfirmed sends as
+     pending until observed, revealed, closed, or exited.
+4. The main actor updates the borders after the batch finishes ([borders.md](borders.md)).
 5. The main actor publishes one bar snapshot.
 
 A switch launches no process, writes no file and leaves the status item and the Secure

@@ -142,7 +142,8 @@ private func load(_ body: String) -> (config: Config?, diagnostics: [String]) {
     }
 
     @Test func animations() throws {
-        #expect(try #require(load("").config).animations)
+        #expect(try !#require(load("").config).animations)
+        #expect(try #require(load("animations = true").config).animations)
         #expect(try !#require(load("animations = false").config).animations)
         #expect(load("animations = 'off'").diagnostics == ["3:14: error: animations: expected true or false, found a string"])
     }
