@@ -60,8 +60,9 @@ macOS APIs only, planned deterministically by `ConcealLedger` in `KosmosCore`:
   stays on screen, `BatchOrder.write` sends its frame write immediately, and
   `sendReadyBatches` does not wait for that write (`landing` counts only concealed or
   concealing windows). Ceiling: the entering window can land at its new tile over the old
-  workspace 1 or 2 frames before the rest of the workspace reveals (earlier bridged Spaces
-  concealed it in a separate batch first; see [evidence/holding-space.md](evidence/holding-space.md)).
+  workspace before the rest of the workspace reveals, by the time any other incoming frame
+  writes take to land plus the reveal (earlier bridged Spaces concealed it in a separate
+  batch first; see [evidence/holding-space.md](evidence/holding-space.md)).
 - **Defer outgoing writes:** Frame writes to windows a pending batch conceals wait until
   that batch completes so the reflow of the outgoing workspace lands concealed. A later
   switch that conceals a window again drops it from an earlier batch's landing wait so

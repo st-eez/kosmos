@@ -281,9 +281,13 @@ and native tab pairing (`Tabs`).
     look does for a claim. Each wait is decided again when it ends, as a look's is, so a
     claim made during the pairing window extends it. Before this, the destroy dropped the
     claim, the place reflowed away, and the tab took a place of its own once admitted.
-    Closing the group's last tab is a close. Under hybrid hiding a switch during the
-    pairing window does not fail on the destroyed tab (earlier bridged-Space batches
-    filtered closed tabs out explicitly,
+    Closing the group's last tab is a close. While a destroyed tab waits for pairing or an
+    unadmitted claim (`ClosedAndKept.hold`), it stays in the session and in
+    `concealDemands()` until forgotten: a switch that hides the whole app is unaffected,
+    while a split-app minimize of the destroyed tab cannot confirm (`AppWorker.setMinimized`
+    has no live element), so the switch ends `.partial`, records a pending minimize until
+    forgotten, and sets `needsResync` so the next switch reconciles (ceiling; earlier
+    bridged-Space batches filtered closed tabs out explicitly,
     [evidence/holding-space.md](evidence/holding-space.md)).
   - A hidden member ordered in with no tab leaving is back after the pairing window if it
     is still ordered in. A hidden member dragged out of its group takes a place of its own,
