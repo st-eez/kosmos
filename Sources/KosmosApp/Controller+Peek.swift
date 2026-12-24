@@ -177,7 +177,7 @@ extension Controller {
         }
     }
 
-    /// The window goes back into the holding Space in a batch of its own, sent ahead of the
+    /// The window is concealed again in a batch of its own, sent ahead of the
     /// batches waiting, and its write back waits for that batch, as does a switch that shows it
     /// (BatchOrder.addSent). While locked the batch still goes, as a lock or display change with
     /// the window out made the next batch fail on 2026-10-05. The write back stays owed until

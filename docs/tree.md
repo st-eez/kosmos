@@ -375,9 +375,9 @@
     closed with Command-W on workspace 5 and reopened on workspace 6, showed at its
     workspace 5 tile for about 270 ms after its order-in, where its app ordered it in
     (live log, September 25, 2026). The ceiling: a window that waits and is no tab switch
-    stays at its old place for the 10 ms pairing window, then slides. A selected tab is
+    stays at its old place for the 10 ms pairing window, then moves to its tile. A selected tab is
     already at its place. The reopen
-    slides the window from where its app showed it to its place
+    moves the window from where its app showed it to its place
     ([geometry.md](geometry.md)). Kosmos takes a managed
     window ordered out for none of the other reasons as closed and kept, and looks at it
     as soon as the read that saw its order-out is applied with no other read of window
@@ -561,11 +561,8 @@
   - The incoming tab takes the outgoing tab's place, share, focus and workspace, with no
     reflow and no follow, and gets that place's frame. The outgoing tab leaves the
     session, a hidden member of the place.
-  - A deselected tab leaves every Space, the holding Space too, whether Kosmos stripped
-    its ordinary Space or kept it, and selected again it lands on its ordinary Space
-    (`kosmos-probe tabs strip` and `keep`). A switch forgets the deselected tab in the
-    concealment ledger and the recovery record, and conceals the selected tab again when
-    its place is on a hidden workspace.
+  - A switch forgets the deselected tab in the concealment ledger and the recovery record,
+    and conceals the selected tab again when its place is on a hidden workspace.
   - A switch inside a native fullscreen group swaps the parked tab: the new tab is the one
     in fullscreen, and returns to the place when the group leaves fullscreen. A claim
     passes a place on only to a holder with the switch's frame, so no window takes a
@@ -601,7 +598,7 @@
     is still ordered in. A hidden member dragged out of its group takes a place of its own,
     parked at once when it is minimized, in native fullscreen or hidden with its app. It
     floats when a rule floats its app, and the workspace a rule names does not apply to it.
-    It shows for the pairing window before it takes its place, so it slides from there as
+    It shows for the pairing window before it takes its place, so it moves from there as
     a reopened window does ([geometry.md](geometry.md)). A window its app had closed and
     kept opens again as a new window, 10 ms late only while another window of its app is
     ordered in at its frame (above). Merge All Windows parks the merged windows that way,

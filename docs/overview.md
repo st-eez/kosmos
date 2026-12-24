@@ -179,7 +179,7 @@ files each one covers.
 2. **Observer mode.** Inventory and events running next to an existing window manager,
    managing nothing, to prove discovery against a live desktop and measure its CPU.
 3. **Tiling.** Tree, layout and geometry on one monitor.
-4. **Hiding and recovery.** Holding Space, guardian, durable record, switch protocol.
+4. **Hiding and recovery.** Concealment, guardian, durable record, switch protocol.
 5. **Focus.** Private focus path, echo classifier, empty workspaces.
 6. **Hotkeys, config and bar.** Carbon hotkeys, TOML, profiles, SketchyBar push.
 7. **Parity.** AeroSpace's features, with Omarchy's behavior where the two differ. Multi-monitor with display profiles that follow the

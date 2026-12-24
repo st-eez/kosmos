@@ -191,9 +191,12 @@
       Finder double-click, a link in another app or a notification; a key of his that went
       to a process that is not a regular app, as the Dock's Command-Tab switcher, Raycast's
       panel, Spotlight (whose process is Siri) or Notification Center, all accessory apps
-      on 2026-10-02; or a key down the tap never saw (below). A modifier change counts as a
-      key. The switcher activates its app as Command comes up, a change that goes to the
-      Dock, so a switcher held open past the second still counts.
+      on 2026-10-02; or a key down the tap never saw (below). A Command release counts as a
+      key (excluding a Command release belonging to a Kosmos hotkey chord that held Command),
+      while pressing or releasing Option, Control, Shift or Command down does not. The
+      Command-Tab switcher activates its app as Command comes up, a change that goes to the
+      Dock (or to Kosmos when an empty workspace is key), so a switcher held open past the
+      second still counts.
     - A key that went to another regular app counts for nothing. Steve types into the apps
       agents run in while they work, and in the sample a key of his came within the second
       before most moments.

@@ -28,4 +28,4 @@ Preconditions: `.agents/skills/verify/doctor.sh` exits `0`. Record the starting 
 ## Gotchas
 
 - Never run workspace switches while the screen is locked (`sessionLocked` refuses commands).
-- On macOS 27.3+, the legacy `SLSBridgedSpace*` holding-Space path logs `holding Space not created`; verify switching against the installed prototype build once the app-hiding backend lands.
+- On macOS 27.3+, Kosmos conceals hidden workspaces with hybrid public hiding (`NSRunningApplication.hide()` / `.unhide()` for whole-app hidden apps and `kAXMinimizedAttribute` for split apps); verify both whole-app and split-app paths when changing `Hiding.swift`.

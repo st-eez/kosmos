@@ -243,7 +243,7 @@ extension Controller {
         let closed = session.parkReason(of: id) == .closedByApp
         guard orderedIn, tabs.hidden.contains(id) || closed else { return }
         // Ceiling: a window that waits and is no tab switch stays at its old place for the
-        // pairing window, then slides (docs/tree.md).
+        // pairing window, then moves to its tile (docs/tree.md).
         if closed, !inventory.hasOrderedInWindow(pid, at: frame, besides: id) {
             return reopen(id, pid: pid)
         }
@@ -257,8 +257,8 @@ extension Controller {
         }
     }
 
-    /// An ordered out window leaves every Space, the holding Space too, so a conceal from
-    /// before it closed would fail the next batch's confirmation.
+    /// An ordered out window leaves concealed tracking, so a conceal from before it closed is
+    /// cleared before the next batch.
     private func reopen(_ id: WindowID, pid: pid_t) {
         ledger.forget(id)
         hiding.forgetClosed(id)

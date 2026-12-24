@@ -20,8 +20,8 @@ public enum PeekEdge: String, Equatable, Sendable {
     }
 }
 
-/// `kosmos peek`: a concealed window moved past its display's edge, then taken out of the
-/// holding Space while a command captures it, then concealed again and moved back
+/// `kosmos peek`: a concealed window moved past its display's edge, then revealed from
+/// concealment while a command captures it, then concealed again and moved back
 /// (docs/hiding.md). One peek runs at a time, in the order asked. The controller reports each
 /// step's event and carries out the actions it gets back, then calls `next`, so a peek's end
 /// is carried out before the next peek reads the window's frame.
@@ -30,7 +30,7 @@ public struct Peeks: Sendable {
     /// after which a frame write counts as landed (docs/hiding.md).
     public static let moveBound = AXBackoff.timeout
     /// Kosmos cannot see another app draw, so the command waits this long after the window
-    /// leaves the holding Space. kosmos-probe peek's captures on 2026-10-05 were current 74 to
+    /// leaves concealment. kosmos-probe peek's captures on 2026-10-05 were current 74 to
     /// 118 ms after the peek at the median and 156 ms at most in any variant (docs/hiding.md).
     /// Ceiling: an app slower to draw, as Discord black for about a second, gives a stale or black
     /// capture. Upgrade: Kosmos captures the window until a capture is drawn and stops changing,
@@ -46,7 +46,7 @@ public struct Peeks: Sendable {
         case waiting
         /// The edge frame written, the window still concealed.
         case moving
-        /// On its way out of the holding Space.
+        /// On its way out of concealment.
         case revealing
         /// Out, while its app draws.
         case settling
@@ -67,7 +67,7 @@ public struct Peeks: Sendable {
         case noEdge
         /// It did not take the edge frame: where its app put it, nil when no row showed it in time.
         case refused(CGRect?)
-        /// It did not leave the holding Space.
+        /// It did not leave concealment.
         case notRevealed
         /// A switch showed its workspace.
         case shown
@@ -98,7 +98,7 @@ public struct Peeks: Sendable {
             case .refused(let frame?):
                 "the window took \(Int(frame.minX)), \(Int(frame.minY)) in place of its frame past the display's edge"
             case .refused(nil): "no row showed the window past the display's edge within \(Peeks.moveBound)"
-            case .notRevealed: "the window did not leave the holding Space"
+            case .notRevealed: "the window did not leave concealment"
             case .shown: "a switch showed its workspace"
             case .resynced: "the resync after a failed batch concealed it again"
             case .concealedAgain: "a plan concealed it again"
@@ -139,13 +139,13 @@ public struct Peeks: Sendable {
         case retry(at: ContinuousClock.Instant)
         /// Write the edge frame; `landed`, `answered` or `moveEnded` follows.
         case move(Peek)
-        /// Take it out of the holding Space; `revealed` follows.
+        /// Reveal it from concealment; `revealed` follows.
         case reveal(Peek)
         /// Wait `settle`; `settled` follows.
         case settle(Peek)
         /// Tell the CLI to run the command, and start `timeout`.
         case run(Peek)
-        /// Put it back in the holding Space when `conceal`, then write `rest` when there is one.
+        /// Conceal it again when `conceal`, then write `rest` when there is one.
         case end(Peek, Outcome, conceal: Bool, rest: CGRect?)
     }
 

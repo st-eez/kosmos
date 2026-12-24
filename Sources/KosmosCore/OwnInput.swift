@@ -3,8 +3,8 @@
 /// carries that process's pid, Kosmos's own focus records included.
 public struct OwnInput: Sendable {
     public enum Press: Equatable, Sendable {
-        /// A key down or a modifier change. The Command-Tab switcher activates its app as
-        /// Command comes up, and that change goes to the Dock.
+        /// A key down or a Command release. The Command-Tab switcher activates its app as
+        /// Command comes up (addressed to the Dock, or to Kosmos when an empty workspace is key).
         case key(target: Int32)
         case click(target: Int32)
         /// A key down of the user's that reached the session and no app: a hotkey took it, as
@@ -72,9 +72,9 @@ public struct OwnInput: Sendable {
     private var ownHotkeys: [ContinuousClock.Instant] = []
     /// Modifiers currently held by the user (source pid 0).
     private var currentModifiers: KeyCombo.Modifiers = []
-    /// Modifiers belonging to a Kosmos-handled hotkey chord whose release events must not
-    /// count as user presses authorizing a hide-fallback focus change.
-    private var suppressingModifiers: KeyCombo.Modifiers = []
+    /// True after a Kosmos-handled hotkey fired while Command was held, so releasing that
+    /// chord's Command is not mistaken for a Command-Tab activation.
+    private var suppressNextCmdRelease = false
     private var heard = false
 
     public init() {}
@@ -83,7 +83,7 @@ public struct OwnInput: Sendable {
     public mutating func heardKey(from source: Int32, target: Int32, event: UInt64, at stamp: ContinuousClock.Instant) {
         heard = true
         guard source == 0 else { return }
-        suppressingModifiers = []
+        suppressNextCmdRelease = false
         add(.key(target: target), at: stamp)
         note(event, at: stamp, reachedApp: true)
     }
@@ -98,34 +98,31 @@ public struct OwnInput: Sendable {
     public mutating func heardClick(from source: Int32, target: Int32, at stamp: ContinuousClock.Instant) {
         heard = true
         guard source == 0 else { return }
-        suppressingModifiers = []
+        suppressNextCmdRelease = false
         add(.click(target: target), at: stamp)
     }
 
     public mutating func heardModifiers(from source: Int32, target: Int32,
-                                        modifiers: KeyCombo.Modifiers? = nil,
+                                        modifiers: KeyCombo.Modifiers,
                                         at stamp: ContinuousClock.Instant) {
         heard = true
         guard source == 0 else { return }
-        if let modifiers {
-            currentModifiers = modifiers
-            if !suppressingModifiers.isEmpty {
-                if modifiers.isSubset(of: suppressingModifiers) {
-                    suppressingModifiers = modifiers
-                    return
-                }
-                suppressingModifiers = []
-            }
+        let releasedCmd = currentModifiers.contains(.cmd) && !modifiers.contains(.cmd)
+        currentModifiers = modifiers
+        guard releasedCmd else { return }
+        if suppressNextCmdRelease {
+            suppressNextCmdRelease = false
+            return
         }
         add(.key(target: target), at: stamp)
     }
 
-    /// Records a hotkey that Kosmos itself handled so neither its keyDown nor the release of
-    /// its held modifier chord is mistaken for user input activating another app.
+    /// Records a hotkey that Kosmos itself handled so neither its keyDown nor a Command release
+    /// belonging to that chord is mistaken for user input activating another app.
     public mutating func heardOwnHotkey(at stamp: ContinuousClock.Instant) {
         ownHotkeys.removeAll { stamp - $0 > Self.kept }
         ownHotkeys.append(stamp)
-        if !currentModifiers.isEmpty { suppressingModifiers = currentModifiers }
+        if currentModifiers.contains(.cmd) { suppressNextCmdRelease = true }
     }
 
     /// The user's last key down, a hotkey's included, for the Command-Tab test

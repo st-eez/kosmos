@@ -116,8 +116,8 @@ public struct FrameLedger: Sendable {
         }
     }
 
-    /// A window concealed or on a hidden workspace can ignore a size on its way to the
-    /// holding Space or another display, so such a refusal says nothing of the app's limit.
+    /// A window concealed or on a hidden workspace can ignore a size while concealed or moving
+    /// to another display, so such a refusal says nothing of the app's limit.
     public mutating func forgetLargerReadBack(_ id: WindowID) {
         refusedLarger[id] = nil
     }

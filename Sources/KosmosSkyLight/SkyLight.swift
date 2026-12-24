@@ -92,7 +92,7 @@ public enum SkyLight {
         if result != .success { log.error("watch list of \(windows.count) windows rejected: \(result.rawValue)") }
     }
 
-    /// The Spaces the window belongs to, auxiliary Spaces such as the holding Space left out.
+    /// The Spaces the window belongs to, auxiliary Spaces left out.
     /// Nil when the read fails.
     public static func spaces(of window: UInt32) -> [UInt64]? { kosmos_window_spaces(window) as? [UInt64] }
 

@@ -853,10 +853,10 @@ private struct Replay {
     }
 }
 
-@Test func releasingModifierOfKosmossOwnHotkeyDoesNotAuthorizeHideFallbackWhileCmdTabStillWorks() {
-    // End-to-end with real OwnInput (no mocked causes): Alt-0 switches display 3 to empty ws 0,
-    // conceal starts at 40 ms, Alt is released at 50 ms (addressed to Kosmos or Helium), and
-    // macOS activates Helium or Finder at 60 ms.
+@Test func modifierChangesAfterKosmossOwnHotkeyDoNotAuthorizeHideFallbackWhileCmdTabStillWorks() {
+    // End-to-end with real OwnInput (no mocked causes): Alt-0 (or Cmd-0) switches display 3 to
+    // empty ws 0, conceal starts at 40 ms, modifier releases or new modifier presses arrive
+    // after 40 ms, and macOS activates Helium or Finder during the fallback window.
     let dock: Int32 = 999
     let regularApps: Set<Int32> = [helium, preview, finder]
 
@@ -885,48 +885,48 @@ private struct Replay {
         )
     }
 
-    func runScenario(altReleaseTarget: Int32?, reportKey: KeyWindow, reportApp: Int32,
-                     extraModifiers: KeyCombo.Modifiers = []) -> KeyReportIntake.Action {
+    func run(hotkeyModifiers: KeyCombo.Modifiers = [.alt],
+             afterConceal: [(target: Int32, modifiers: KeyCombo.Modifiers, at: Int)],
+             reportKey: KeyWindow, reportApp: Int32, reportAt: Int = 150) -> KeyReportIntake.Action {
         var input = OwnInput()
-        input.heardModifiers(from: 0, target: preview, modifiers: KeyCombo.Modifiers.alt.union(extraModifiers), at: ms(0))
+        input.heardModifiers(from: 0, target: preview, modifiers: hotkeyModifiers, at: ms(0))
         input.heardSessionKey(from: 0, event: 1, at: ms(5))
         input.heardOwnHotkey(at: ms(8))
-        if let target = altReleaseTarget {
-            if !extraModifiers.isEmpty {
-                input.heardModifiers(from: 0, target: target, modifiers: [.alt], at: ms(45))
-            }
-            input.heardModifiers(from: 0, target: target, modifiers: [], at: ms(50))
+        for step in afterConceal {
+            input.heardModifiers(from: 0, target: step.target, modifiers: step.modifiers, at: ms(step.at))
         }
         var intake = KeyReportIntake(ownApp: kosmos)
         var reports = FocusReports()
         var misses = FocusMisses()
         reports.commandExecuted(receivedAt: ms(8))
         let facts = makeFacts(ownInput: input, concealStart: ms(40))
-        return intake.heard(reportKey, from: reportApp, receivedAt: ms(60), activationRead: false,
+        return intake.heard(reportKey, from: reportApp, receivedAt: ms(reportAt), activationRead: false,
                             facts: facts, reports: &reports, misses: &misses)
     }
 
     // Releasing Alt to Kosmos or directly to Helium after conceal starts must NOT adopt Helium.
-    #expect(runScenario(altReleaseTarget: kosmos, reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
-    #expect(runScenario(altReleaseTarget: helium, reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
-    // Multi-modifier Kosmos chord (Alt+Shift) releasing Shift then Alt must also stay rejected.
-    #expect(runScenario(altReleaseTarget: kosmos, reportKey: .window(465), reportApp: helium, extraModifiers: [.shift]) == .requestFocus(retry: false))
+    #expect(run(afterConceal: [(kosmos, [], 50)], reportKey: .window(465), reportApp: helium, reportAt: 60) == .requestFocus(retry: false))
+    #expect(run(afterConceal: [(helium, [], 50)], reportKey: .window(465), reportApp: helium, reportAt: 60) == .requestFocus(retry: false))
+    // Releasing Alt, then pressing Alt down again (for the next binding) to Kosmos or Helium
+    // must NOT adopt Helium, and must NOT leave Finder in front on an empty workspace.
+    #expect(run(afterConceal: [(kosmos, [], 50), (kosmos, [.alt], 130)], reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
+    #expect(run(afterConceal: [(kosmos, [], 50), (helium, [.alt], 130)], reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
+    #expect(run(afterConceal: [(kosmos, [], 50), (kosmos, [.alt], 130)], reportKey: .noWindow, reportApp: finder) == .keyEmptyWorkspaceAgain(app: finder))
+    // Adding Shift while Alt is held (for an Alt-Shift binding) must NOT adopt Helium.
+    #expect(run(afterConceal: [(kosmos, [.alt, .shift], 130)], reportKey: .window(465), reportApp: helium) == .requestFocus(retry: false))
+    // Multi-modifier Kosmos chord (Alt+Shift) releasing Shift then Alt must stay rejected.
+    #expect(run(hotkeyModifiers: [.alt, .shift], afterConceal: [(kosmos, [.alt], 45), (kosmos, [], 50)],
+                reportKey: .window(465), reportApp: helium, reportAt: 60) == .requestFocus(retry: false))
     // Releasing Alt to Kosmos must NOT leave Finder in front on an empty workspace.
-    #expect(runScenario(altReleaseTarget: kosmos, reportKey: .noWindow, reportApp: finder) == .keyEmptyWorkspaceAgain(app: finder))
+    #expect(run(afterConceal: [(kosmos, [], 50)], reportKey: .noWindow, reportApp: finder, reportAt: 60) == .keyEmptyWorkspaceAgain(app: finder))
+    // A Command-based Kosmos hotkey releasing Command must NOT adopt Helium either.
+    #expect(run(hotkeyModifiers: [.cmd], afterConceal: [(kosmos, [], 50)],
+                reportKey: .window(465), reportApp: helium, reportAt: 60) == .requestFocus(retry: false))
 
-    // Real Cmd-Tab (Cmd down, Tab, Cmd release addressed to Dock) AFTER conceal starts MUST still adopt Helium.
-    var cmdTabInput = OwnInput()
-    cmdTabInput.heardModifiers(from: 0, target: preview, modifiers: [.alt], at: ms(0))
-    cmdTabInput.heardSessionKey(from: 0, event: 1, at: ms(5))
-    cmdTabInput.heardOwnHotkey(at: ms(8))
-    cmdTabInput.heardModifiers(from: 0, target: kosmos, modifiers: [], at: ms(20))
-    cmdTabInput.heardModifiers(from: 0, target: dock, modifiers: [.cmd], at: ms(45))
-    cmdTabInput.heardModifiers(from: 0, target: dock, modifiers: [], at: ms(55))
-    var intake = KeyReportIntake(ownApp: kosmos)
-    var reports = FocusReports()
-    var misses = FocusMisses()
-    reports.commandExecuted(receivedAt: ms(8))
-    let facts = makeFacts(ownInput: cmdTabInput, concealStart: ms(40))
-    #expect(intake.heard(.window(465), from: helium, receivedAt: ms(65), activationRead: false,
-                         facts: facts, reports: &reports, misses: &misses) == .adopt(465, bringsPointer: false))
+    // Real Cmd-Tab (Cmd down, then Cmd release) AFTER conceal starts MUST still adopt Helium,
+    // whether the Command release is addressed to Dock or to Kosmos on an empty workspace.
+    for cmdReleaseTarget in [dock, kosmos] {
+        #expect(run(afterConceal: [(kosmos, [], 20), (cmdReleaseTarget, [.cmd], 45), (cmdReleaseTarget, [], 55)],
+                    reportKey: .window(465), reportApp: helium, reportAt: 65) == .adopt(465, bringsPointer: false))
+    }
 }

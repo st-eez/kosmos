@@ -135,8 +135,8 @@ after them.
   "Per-app background tools are not available in this build". Its hide before each action
   and its animated drag are server flags (`hideBeforeAction`, `mouseAnimation`), with no
   setting. Background tools from Anthropic are the real fix. When they come, check
-  `app_bring_to_current_space`, which moves a window between Spaces and could take a
-  concealed window out of Kosmos's holding Space.
+  `app_bring_to_current_space`, which moves a window between Spaces and could reveal a
+  window Kosmos concealed.
 - Hotkeys that another process posts, as computer use pressing alt-1, still switch
   workspaces, and should. BetterTouchTool posts Option-Tab for Steve's three-finger swipe,
   his `alt-tab` binding ([focus.md](focus.md), the sample of 2026-10-02), so a hotkey gate
@@ -201,20 +201,6 @@ nothing has run them with Kosmos yet.
 - With no floating window, alt-left from the fullscreen tile focuses the left panel's window
   at its edge and leaves the tile in fullscreen, and alt-right lands back on it.
 
-## Benchmark the slide thread on real apps
-
-Slides step on their own thread since 7f32a0b. Its probes lost 0 vsyncs with the main
-thread blocked 20 to 60 ms at a time, against 316 on main ([geometry.md](geometry.md)).
-Nothing has measured it with real apps yet.
-- Run `script/bench-frames.sh 20` from a terminal with Screen Recording, hands off, about
-  7 minutes. It passes if its flash rows in frames 0 to 3 of move left and move right are no
-  higher than the second benchmark run's, displaced steps stay at 31 of 240 or fewer, and
-  latency stays within 1 ms.
-- Take a debug log while windows slide next to Spotify resizing between 945 and 1,900 pt
-  on the left panel. It passes with no burst of 3 or more lost vsyncs during another app's
-  landing write, and the frame line's `rings` field under 1 ms. A `rings` value over 1 ms
-  means main actor work holds Core Animation's lock, and geometry.md gives the upgrade.
-
 ## Check dialogs float live
 
 A standard window whose zoom button is disabled now floats as a dialog
@@ -275,23 +261,6 @@ RustDesk's `--connect` process does that. Open a new RustDesk connection, and it
 tile without a restart, and the log should show `RustDesk became a regular app; sweeping for
 its windows`.
 
-## Check alt-shift-N's slide live
-
-`move-node-to-workspace --focus-follows-window` now shows its target at once and slides its
-windows from their old tiles, where it used to wait for their writes to land
-([hiding.md](hiding.md)). `kosmos-probe reveal-slide` proved the reveal into an animation
-Space with a window of its own; nothing has run it with Kosmos yet.
-- Take a debug log while pressing alt-shift-N into a hidden workspace with windows, on each
-  display: `log stream --level debug --predicate 'subsystem == "io.github.st-eez.kosmos"'`.
-  It passes when the `switch to` lines show no `held` field, a `relayout: N windows slide`
-  line comes with each, and the windows show at once and slide with their borders.
-- Run `script/bench-frames.sh 20`, then `script/bench-frames.sh --slow 30 20`, from a
-  terminal with Screen Recording, hands off, about 7 minutes each. alt-shift-N and
-  alt-shift-N back now run as slide steps, which the analyzer has not measured before. It
-  passes if their `held ms` is empty, their latency at the median is within 10 ms of
-  alt-N's, their tracks start each revealed window at its old tile, and their jumps,
-  flashes and displaced frames are no more frequent than move left's and move right's.
-
 ## Decide logged items once their data is in
 
 Each of these logs what settles it, at notice level unless marked.
@@ -343,12 +312,10 @@ fixes the shadow, but the border is one window the size of its target plus the r
 would cover the target and computer use would refuse clicks inside it, since computer use
 hit tests window bounds. The fix draws each border as four thin windows outside the
 target's frame and orders them above it. It costs four border windows, each ordered on its
-own, rounded corners still cover the window by the corner radius, and a slide moves four
-windows where it now moves one ring layer. Steve deferred it on 2026-09-26, as the shadow
-looks fine to him.
+own, and rounded corners still cover the window by the corner radius. Steve deferred it on
+2026-09-26, as the shadow looks fine to him.
 - Done when the focused window's ring has the same shade at its bottom edge as at its top,
-  computer use clicks inside a bordered window land on it, and slide frame times stay
-  within today's.
+  and computer use clicks inside a bordered window land on it.
 
 ## Flash a border when a refusal records a minimum
 

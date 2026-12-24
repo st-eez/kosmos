@@ -406,7 +406,7 @@ actor AppWorker {
         guard !backoff.backedOff else { return }
         let writes = queuedWrites
         queuedWrites = [:]
-        // Each report goes at once, so a window's slide and a batch waiting for its write wait
+        // Each report goes at once, so a batch waiting for a window's write waits
         // for none of the app's other writes.
         let dropped = writes.keys.filter { elements[$0] == nil }
         if !dropped.isEmpty {

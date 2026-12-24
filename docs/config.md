@@ -97,7 +97,7 @@
   keys take their defaults.
 - Borders are on by default, as in Omarchy ([borders.md](borders.md)): a ring in the
   macOS accent color around the focused window, and none around the others.
-  `borders = false` turns them off, as `animations = false` turns off slides. A
+  `borders = false` turns them off. A
   `[borders]` table sets `width`, the ring's thickness in points outside the window's
   edge, 2 by default; `active`, the focused window's color, the accent color when left
   out; `inactive`, every other window's, transparent by default; and `warning`, the

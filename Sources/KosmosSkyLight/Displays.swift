@@ -69,7 +69,7 @@ public struct Displays: Sendable {
         return spaces.first
     }
 
-    /// Native fullscreen Spaces and the holding Space are not ordinary, whether or not the
+    /// Native fullscreen Spaces are not ordinary, whether or not the
     /// window's Space list names them.
     public func isInOrdinarySpace(_ window: UInt32) -> Bool {
         SkyLight.spaces(of: window).map { !ordinarySpaces.isDisjoint(with: $0) } ?? false

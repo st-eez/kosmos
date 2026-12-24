@@ -49,8 +49,8 @@ private struct Keyboard {
         input.heardSessionKey(from: source, event: events, at: ms(milliseconds))
     }
 
-    mutating func modifiers(to target: Int32, at milliseconds: Int, from source: Int32 = 0) {
-        input.heardModifiers(from: source, target: target, at: ms(milliseconds))
+    mutating func modifiers(to target: Int32, modifiers: KeyCombo.Modifiers, at milliseconds: Int, from source: Int32 = 0) {
+        input.heardModifiers(from: source, target: target, modifiers: modifiers, at: ms(milliseconds))
     }
 
     mutating func click(on target: Int32, at milliseconds: Int, from source: Int32 = 0) {
@@ -68,9 +68,37 @@ private struct Keyboard {
     #expect(cause(keyboard.input, of: chrome, at: 3100) == .opener(.click(target: dock), ago: .milliseconds(100), beforeLaunch: false))
     // A switcher held open past the second activates its app as Command comes up, a change
     // that goes to the Dock too.
+    keyboard.modifiers(to: dock, modifiers: [.cmd], at: 5990)
     keyboard.key(to: dock, at: 6000)
-    keyboard.modifiers(to: dock, at: 8000)
+    keyboard.modifiers(to: dock, modifiers: [], at: 8000)
     #expect(cause(keyboard.input, of: chrome, at: 8100) == .opener(.key(target: dock), ago: .milliseconds(100), beforeLaunch: false))
+}
+
+@Test func onlyCommandReleaseCountsAsAModifierKeyPress() {
+    var keyboard = Keyboard()
+    keyboard.key(to: ghostty, at: 0)
+    // Pressing or releasing non-Command modifiers (Alt, Shift, Ctrl) or pressing Command down
+    // never activates another app and must not record a press.
+    keyboard.modifiers(to: dock, modifiers: [.alt], at: 100)
+    keyboard.modifiers(to: dock, modifiers: [.alt, .shift], at: 150)
+    keyboard.modifiers(to: dock, modifiers: [], at: 200)
+    keyboard.modifiers(to: kosmos, modifiers: [.ctrl], at: 250)
+    keyboard.modifiers(to: kosmos, modifiers: [], at: 300)
+    keyboard.modifiers(to: dock, modifiers: [.cmd], at: 350)
+    #expect(cause(keyboard.input, of: chrome, at: 400) == nil)
+    // Releasing Command (even addressed to Kosmos on an empty workspace) DOES count.
+    keyboard.modifiers(to: kosmos, modifiers: [], at: 450)
+    #expect(cause(keyboard.input, of: chrome, at: 500) == .opener(.key(target: kosmos), ago: .milliseconds(50), beforeLaunch: false))
+    // Releasing Command after a Command-based Kosmos hotkey is suppressed once.
+    keyboard.modifiers(to: kosmos, modifiers: [.cmd], at: 2000)
+    keyboard.hotkey(at: 2010)
+    keyboard.input.heardOwnHotkey(at: ms(2014))
+    keyboard.modifiers(to: kosmos, modifiers: [], at: 2050)
+    #expect(cause(keyboard.input, of: chrome, at: 2100) == nil)
+    // A subsequent Command-Tab release still counts.
+    keyboard.modifiers(to: dock, modifiers: [.cmd], at: 2200)
+    keyboard.modifiers(to: dock, modifiers: [], at: 2250)
+    #expect(cause(keyboard.input, of: chrome, at: 2300) == .opener(.key(target: dock), ago: .milliseconds(50), beforeLaunch: false))
 }
 
 @Test func anAgentsOpenWhileTheUserTypesElsewhereIsNotHis() {
@@ -153,7 +181,8 @@ private struct Keyboard {
 @Test func aHotkeyAnotherProcessPostedIsNotTheUsers() {
     var keyboard = Keyboard()
     keyboard.key(to: ghostty, at: 0)
-    keyboard.modifiers(to: ghostty, at: 1900, from: computerUse)
+    keyboard.modifiers(to: ghostty, modifiers: [.cmd], at: 1850, from: computerUse)
+    keyboard.modifiers(to: ghostty, modifiers: [], at: 1900, from: computerUse)
     keyboard.hotkey(at: 2000, from: computerUse)
     #expect(cause(keyboard.input, of: chrome, at: 2400) == nil)
     #expect(keyboard.input.lastKey == ms(0))
@@ -177,7 +206,7 @@ private struct Keyboard {
     var keyboard = Keyboard()
     #expect(keyboard.input.lastKey == nil)
     keyboard.key(to: ghostty, at: 0)
-    keyboard.modifiers(to: ghostty, at: 1000)
+    keyboard.modifiers(to: ghostty, modifiers: [.alt], at: 1000)
     keyboard.hotkey(at: 1200)
     keyboard.hotkey(at: 2600)
     keyboard.hotkey(at: 4100)
