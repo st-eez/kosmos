@@ -28,7 +28,7 @@ def load_check():
 CHECK = load_check()
 GIT_LOCAL_ENV_VARS = set(
     subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
-) | {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+)
 
 
 def isolated_git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -259,6 +259,61 @@ class CheckAndHooksTests(unittest.TestCase):
                 subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=wt, env=env, text=True),
                 "",
             )
+
+    def test_pre_push_reuses_direct_check_cache_hit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            env = isolated_git_env()
+            remote = base / "remote.git"
+            main_repo = base / "main"
+            wt = base / "linked-wt"
+            log_file = base / "check-runs.jsonl"
+            counter = base / "stage-runs"
+
+            subprocess.run(["git", "init", "--bare", "-q", str(remote)], env=env, check=True)
+            subprocess.run(["git", "init", "-q", str(main_repo)], env=env, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "config", "core.hooksPath", ".githooks"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=main_repo, env=env, check=True)
+
+            hook = main_repo / ".githooks" / "pre-push"
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(PRE_PUSH_PATH.resolve(), hook)
+            hook.chmod(0o755)
+            self.write_stub(
+                main_repo / "bin" / "check",
+                "exec python3 -c '\n"
+                "import importlib.machinery, importlib.util, sys\n"
+                "from pathlib import Path\n"
+                f"loader = importlib.machinery.SourceFileLoader(\"c\", \"{CHECK_PATH}\")\n"
+                "spec = importlib.util.spec_from_loader(\"c\", loader)\n"
+                "mod = importlib.util.module_from_spec(spec)\n"
+                "loader.exec_module(mod)\n"
+                f"stages = [(\"count\", [\"/bin/sh\", \"-c\", \"echo ran >> \\\"{counter}\\\"\"], False)]\n"
+                f"sys.exit(mod.run_check(Path.cwd(), log_path=Path(\"{log_file}\"), "
+                "stages=stages, required_tools=((\"git\", [\"--version\"]),)))\n"
+                "'",
+            )
+            subprocess.run(["git", "add", ".githooks/pre-push", "bin/check"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=main_repo, env=env, check=True)
+            subprocess.run(["git", "worktree", "add", "-q", "-b", "feat", str(wt)], cwd=main_repo, env=env, check=True)
+
+            # Direct bin/check populates the cache.
+            direct = subprocess.run([str(wt / "bin" / "check")], cwd=wt, env=env, text=True, capture_output=True)
+            self.assertEqual(direct.returncode, 0, direct.stderr)
+            self.assertEqual(len(counter.read_text().splitlines()), 1)
+
+            # Real git push --dry-run (which prepends git-core to PATH) must reuse that cache entry.
+            push = subprocess.run(
+                ["git", "push", "--dry-run", "origin", "HEAD"],
+                cwd=wt,
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(push.returncode, 0, f"stdout={push.stdout}\nstderr={push.stderr}")
+            self.assertEqual(len(counter.read_text().splitlines()), 1, f"hook missed direct cache: {push.stdout}")
 
     def test_doctor_requires_exact_version_and_cli_success(self) -> None:
         with tempfile.TemporaryDirectory() as td:

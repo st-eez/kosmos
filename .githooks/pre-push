@@ -33,13 +33,7 @@ check_clean() {
 }
 
 check_clean
-# Clear Git's hook-injected repo-local env vars before running bin/check so tests
-# operating on temporary git repositories cannot inherit GIT_DIR from this push.
-(
-  # shellcheck disable=SC2046
-  unset $(git rev-parse --local-env-vars)
-  exec bin/check
-)
+bin/check
 
 after_head=$(git rev-parse HEAD)
 if [ "$after_head" != "$head_oid" ]; then
