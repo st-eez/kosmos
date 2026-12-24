@@ -312,7 +312,7 @@ actor AppWorker {
     ///
     /// Ceiling: `raised` can reach the main actor before the raise's report, which then reads
     /// as the user's choice. Forgetting the record only once the observer has handled the
-    /// app's earlier notifications would close that (docs/focus-paths.md).
+    /// app's earlier notifications would close that (docs/focus.md).
     nonisolated func raiseAfterKeyRecord(_ id: WindowID, performing: @escaping @Sendable (ContinuousClock.Instant) -> Void,
                                          raised: @escaping @Sendable (ContinuousClock.Instant) -> Void) {
         executor.perform {

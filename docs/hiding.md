@@ -46,15 +46,22 @@ macOS APIs only, planned deterministically by `ConcealLedger` in `KosmosCore`:
 
 - **Wait for incoming frame writes to land:** A batch that reveals a window waits until that
   window's pending frame write lands (both the worker's read-back and a WindowServer row
-  show the frame), and every later batch waits behind it (`BatchOrder`). A write no row
-  confirms counts as landed 1 s after it was sent (the Accessibility timeout), checked by
-  `BatchOrder.recheck`. The wait skips windows already shown and apps that are backed off;
-  a plain switch whose hidden windows were already laid out goes immediately with no wait.
-- **Entering windows:** A window already on screen that a revealed workspace takes in on
+  show the frame), and every later batch waits behind it (`BatchOrder`). WindowServer can
+  take the new frame before the worker's read-back arrives, so the controller checks the
+  last WindowServer row when a read-back comes as well as checking at each change event. A
+  concealed window's WindowServer row reports its real frame (with no off-screen offset),
+  just as a shown window's does. A write no row confirms counts as landed 1 s after it was
+  sent (the Accessibility timeout), checked by `BatchOrder.recheck`. The wait skips windows
+  already shown and apps that are backed off; a plain switch whose hidden windows were
+  already laid out goes immediately with no wait.
+- **Entering windows:** When a revealed workspace takes in a window already on screen on
   the same display (such as `move-node-to-workspace --focus-follows-window` or a followed
-  rule window) is concealed first by a batch of its own so its frame write lands concealed,
-  then revealed with the workspace once the write lands (`BatchOrder.add`, `Session.entering`).
-  Into an empty workspace nothing is revealed around it, so it moves directly.
+  rule window), `Session.move` leaves it out of both `plan.show` and `plan.hide`, so it
+  stays on screen, `BatchOrder.write` sends its frame write immediately, and
+  `sendReadyBatches` does not wait for that write (`landing` counts only concealed or
+  concealing windows). Ceiling: the entering window can land at its new tile over the old
+  workspace 1 or 2 frames before the rest of the workspace reveals (earlier bridged Spaces
+  concealed it in a separate batch first; see [evidence/holding-space.md](evidence/holding-space.md)).
 - **Defer outgoing writes:** Frame writes to windows a pending batch conceals wait until
   that batch completes so the reflow of the outgoing workspace lands concealed. A later
   switch that conceals a window again drops it from an earlier batch's landing wait so

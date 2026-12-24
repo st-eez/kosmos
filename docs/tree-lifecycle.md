@@ -281,8 +281,10 @@ and native tab pairing (`Tabs`).
     look does for a claim. Each wait is decided again when it ends, as a look's is, so a
     claim made during the pairing window extends it. Before this, the destroy dropped the
     claim, the place reflowed away, and the tab took a place of its own once admitted.
-    Closing the group's last tab is a close. A switch in the meantime leaves the closed tab
-    out of its batch ([hiding.md](hiding.md)).
+    Closing the group's last tab is a close. Under hybrid hiding a switch during the
+    pairing window does not fail on the destroyed tab (earlier bridged-Space batches
+    filtered closed tabs out explicitly,
+    [evidence/holding-space.md](evidence/holding-space.md)).
   - A hidden member ordered in with no tab leaving is back after the pairing window if it
     is still ordered in. A hidden member dragged out of its group takes a place of its own,
     parked at once when it is minimized, in native fullscreen or hidden with its app. It

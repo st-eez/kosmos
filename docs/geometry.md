@@ -138,7 +138,8 @@ For relayout and frame-capture benchmarks (`script/bench-relayout.sh`,
     the median with or without them in two runs, and 0.008 and 0.010 ms to a read of all
     50 windows, a sweep's, at 0.098 ms. A package read takes 0.0074 ms, so only a row
     Kosmos could manage takes one. Only the inventory's reads, off the main thread, take
-    the minimums; a switch's batch reads rows without them ([hiding.md](hiding.md)).
+    the minimums; all other `SkyLight.rows` callers (floating checks, adoption, recovery,
+    focus checks) read rows without them.
   - Kosmos gives a window its minimum as it places it, from the row the inventory read,
     and again whenever a read shows another. A selected tab takes its own. A minimum
     WindowServer changes with no event for the window is seen at its next change.

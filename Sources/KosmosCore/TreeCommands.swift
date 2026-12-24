@@ -74,7 +74,7 @@ extension Workspace {
 
     /// Tiles where the layout puts them, and floating windows where `frame` does. While the
     /// pending windows of a restored layout hold their tiles, the tiles are the held ones
-    /// (docs/tree.md).
+    /// (docs/tree-lifecycle.md).
     func onScreen(_ frame: (WindowID) -> CGRect?, in rect: CGRect, gaps: Gaps,
                   minimums: [WindowID: CGSize]) -> [WindowID: CGRect] {
         var frames = shownFrames(in: rect, gaps: gaps, minimums: minimums)

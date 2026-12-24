@@ -388,10 +388,11 @@ Each change below started as a counterexample from TLC.
     - A miss reported after Kosmos had followed the window was adopted as the user's
       choice. A miss is retried on any workspace.
 
-    The model does not rely on which window Command-Tab lands on. Kosmos keeps every
-    concealed window's ordinary Space membership on one display, so Command-Tab lands on
-    the app's most recently used window, which can be hidden
-    ([docs/hiding.md](../docs/hiding.md)). CmdTab lets it
+    The model does not rely on which window Command-Tab lands on. Under the pre-27.3
+    holding-Space backend that the model was written against, Kosmos kept every concealed
+    window's ordinary Space membership on one display, so Command-Tab landed on the app's
+    most recently used window, which could be hidden
+    ([docs/evidence/holding-space.md](../docs/evidence/holding-space.md)). CmdTab lets it
     land on any window of the app, that one included, and Open covers a hidden window
     keyed some other way, as by Command-backtick.
 13. **Departures with no report of the next key window.** A departure of Kosmos's focus
