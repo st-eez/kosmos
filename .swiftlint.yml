@@ -1,0 +1,41 @@
+included:
+  - Sources
+  - Tests
+
+only_rules:
+  - compiler_protocol_init
+  - contains_over_filter_count
+  - contains_over_filter_is_empty
+  - contains_over_first_not_nil
+  - discouraged_assert
+  - duplicate_conditions
+  - duplicate_enum_cases
+  - duplicate_imports
+  - empty_count
+  - empty_string
+  - fallthrough
+  - fatal_error_message
+  - first_where
+  - identical_operands
+  - last_where
+  - legacy_cggeometry_functions
+  - legacy_constant
+  - legacy_constructor
+  - no_fallthrough_only
+  - nsobject_prefer_isequal
+  - redundant_discardable_let
+  - redundant_nil_coalescing
+  - redundant_void_return
+  - self_binding
+  - shorthand_optional_binding
+  - superfluous_disable_command
+  - unneeded_break_in_switch
+  - unneeded_override
+  - unowned_variable_capture
+  - unused_closure_parameter
+  - unused_control_flow_label
+  - unused_enumerated
+  - unused_optional_binding
+  - unused_setter_value
+  - void_return
+  - weak_delegate

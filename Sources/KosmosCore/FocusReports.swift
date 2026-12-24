@@ -214,15 +214,13 @@ public struct FocusReports: Sendable {
 
 /// The key window Kosmos last heard of and the one before it (tla/Kosmos.tla, KeyLeft). Only
 /// the front app's reports go in.
-public struct KeyHistory: Sendable {
-    public var key: KeyWindow?
+struct KeyHistory: Sendable {
+    var key: KeyWindow?
     private var before: KeyWindow?
-
-    public init() {}
 
     /// Returns the window key before `reported`, the one before that for a repeat
     /// (docs/focus.md). A repeat of no key window has none, since any app can report it.
-    public mutating func heard(_ reported: KeyWindow) -> KeyWindow? {
+    mutating func heard(_ reported: KeyWindow) -> KeyWindow? {
         guard reported != key else { return reported == .noWindow ? .noWindow : before }
         before = key
         key = reported
@@ -232,15 +230,13 @@ public struct KeyHistory: Sendable {
 
 /// A report held until Kosmos knows whether the window key before it left (tla/Kosmos.tla,
 /// Hold). The grace timer of a replaced or ended hold decides nothing.
-public struct HeldReport<Report: Sendable>: Sendable {
-    public private(set) var report: Report?
+struct HeldReport<Report: Sendable>: Sendable {
+    private(set) var report: Report?
     private var key: KeyWindow?
     private var number = 0
 
-    public init() {}
-
     /// Returns the number of the report's grace timer.
-    public mutating func hold(_ report: Report, of key: KeyWindow) -> Int {
+    mutating func hold(_ report: Report, of key: KeyWindow) -> Int {
         number += 1
         self.report = report
         self.key = key
@@ -248,16 +244,16 @@ public struct HeldReport<Report: Sendable>: Sendable {
     }
 
     /// A repeat of the held window is the same activation, as after a miss.
-    public func holds(_ key: KeyWindow, repeated: Bool) -> Bool {
+    func holds(_ key: KeyWindow, repeated: Bool) -> Bool {
         repeated && report != nil && self.key == key
     }
 
-    public mutating func end() -> Report? {
+    mutating func end() -> Report? {
         defer { report = nil }
         return report
     }
 
-    public mutating func expire(_ number: Int) -> Report? {
+    mutating func expire(_ number: Int) -> Report? {
         guard number == self.number else { return nil }
         return end()
     }

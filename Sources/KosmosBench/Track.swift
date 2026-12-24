@@ -62,38 +62,38 @@ struct Summed {
 /// A window a slide moves, from where it first showed in the step to where it settled, and
 /// how far along that line each frame showed it (docs/geometry.md: the slide mixes the two
 /// frames' origins and sizes by one eased fraction).
-public struct Track: Sendable {
+struct Track: Sendable {
     /// The palette index, or nil for the window of Steve's the run includes.
-    public let window: Int?
-    public let start: CGRect
-    public let end: CGRect
-    public var samples: [Sample] = []
+    let window: Int?
+    let start: CGRect
+    let end: CGRect
+    var samples: [Sample] = []
     /// When the slide began, as the samples' times put it on the easing curve.
-    public var began: Double?
+    var began: Double?
 
-    public struct Sample: Sendable {
+    struct Sample: Sendable {
         /// -1 for the state before the step.
-        public let frame: Int
-        public let time: Double
+        let frame: Int
+        let time: Double
         /// 0 at the start, 1 at the end.
-        public let progress: Double
+        let progress: Double
         /// Pixels of the window outside the fitted frame plus wallpaper inside it.
-        public let misfit: Int
+        let misfit: Int
     }
 
     /// The largest distance an edge travels, in pixels.
-    public var distance: Double {
+    var distance: Double {
         max(abs(end.minX - start.minX), abs(end.maxX - start.maxX), abs(end.minY - start.minY), abs(end.maxY - start.maxY))
     }
 
-    public func frame(at progress: Double) -> CGRect {
+    func frame(at progress: Double) -> CGRect {
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
         return CGRect(x: mix(start.minX, end.minX), y: mix(start.minY, end.minY),
                       width: mix(start.width, end.width), height: mix(start.height, end.height))
     }
 
     /// Where the easing puts the window at a time.
-    public func predicted(at time: Double) -> Double? {
+    func predicted(at time: Double) -> Double? {
         began.map { Slide.ease((time - $0) / Slide.moveDuration) }
     }
 

@@ -280,9 +280,9 @@ private final class PeekPanel: NSPanel {
     let view = CountView()
     panel.contentView = view
     panel.setFrame(NSRect(x: -10000, y: -10000, width: peekSize.width, height: peekSize.height), display: false)
-    func log(_ text: String) { print(String(format: "%.3f ", uptime()) + text) }
+    @Sendable func log(_ text: String) { print(String(format: "%.3f ", uptime()) + text) }
     view.drew = { log("draw \($0)") }
-    func current() -> Int { Int((uptime() - start) / peekTick) }
+    @Sendable func current() -> Int { Int((uptime() - start) / peekTick) }
     NotificationCenter.default.addObserver(forName: nil, object: panel, queue: .main) { note in
         let name = note.name
         MainActor.assumeIsolated {

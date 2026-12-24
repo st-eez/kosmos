@@ -12,7 +12,7 @@ private func gate(_ windows: Set<WindowID> = [10]) -> DragGate {
     return gate
 }
 
-private func held(_ button: DragButton) -> DragGate.ButtonState { DragGate.ButtonState(down: true, presses: 1) }
+private func held(_: DragButton) -> DragGate.ButtonState { DragGate.ButtonState(down: true, presses: 1) }
 
 extension DragGate {
     fileprivate mutating func pressed(_ button: DragButton, over window: WindowID, flags: CGEventFlags, at point: CGPoint,

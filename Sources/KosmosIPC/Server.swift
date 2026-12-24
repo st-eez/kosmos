@@ -40,16 +40,6 @@ public actor IPCServer {
         try self.init(socketPath: socketPath, allowedUID: getuid(), log: log) { Reply(await handler($0)) }
     }
 
-    /// Tests pass another uid to exercise the rejection path.
-    init(
-        socketPath: String,
-        allowedUID: uid_t,
-        log: @escaping @Sendable (String) -> Void,
-        handler: @escaping @MainActor ([String]) async -> Response
-    ) throws(IPCError) {
-        try self.init(socketPath: socketPath, allowedUID: allowedUID, log: log) { Reply(await handler($0)) }
-    }
-
     init(
         socketPath: String,
         allowedUID: uid_t,

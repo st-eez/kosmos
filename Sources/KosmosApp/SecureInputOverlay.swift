@@ -113,7 +113,7 @@ private final class BadgeView: NSView {
         addSubview(lock)
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var wantsUpdateLayer: Bool { true }
 

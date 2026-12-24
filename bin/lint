@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Deterministic repository rule checks for Kosmos (inspired by Argos's bin/lint)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+MAX_PROD_LINES = 1000
+
+PROBE_PREFIX = "Sources/kosmos-probe/"
+
+CORE_FORBIDDEN_IMPORTS = {
+    "AppKit",
+    "ApplicationServices",
+    "Carbon",
+    "CKosmos",
+    "CKosmosSweep",
+    "KosmosSkyLight",
+    "KosmosRecovery",
+    "KosmosIPC",
+    "KosmosPolicyWatch",
+    "Foundation",
+}
+
+IPC_FORBIDDEN_IMPORTS = {
+    "Foundation",
+    "AppKit",
+    "ApplicationServices",
+    "Carbon",
+}
+
+HIDING_OWNERS = {
+    "Sources/KosmosApp/Hiding.swift",
+    "Sources/KosmosApp/AppWorker.swift",
+}
+
+HIDING_OWNER_PREFIXES = (
+    "Sources/KosmosRecovery/",
+)
+
+UNCHECKED_SENDABLE_ALLOWLIST = {
+    "Sources/KosmosApp/RunLoopExecutor.swift",
+    "Sources/KosmosApp/FocusKillSwitch.swift",
+    "Sources/KosmosApp/Slides.swift",
+    "Sources/KosmosApp/Hiding.swift",
+}
+
+# Non-SwiftPM source/test directories checked by script/check-app-worker.sh and unittest.
+EXTRA_OWNED_DIRS = {
+    "Tests/AppWorkerLifecycle/",
+    "Tests/RepoChecks/",
+}
+
+IMPORT_RE = re.compile(r"^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)")
+SUPPRESSION_RE = re.compile(r"\b(?:swiftlint:disable|periphery:ignore)\b")
+UNCHECKED_SENDABLE_RE = re.compile(r"@unchecked\s+Sendable\b")
+AX_MINIMIZE_WRITE_RE = re.compile(r"AXUIElementSetAttributeValue\([^)]*kAXMinimizedAttribute")
+APP_HIDE_CALL_RE = re.compile(r"\.\s*(?:hide|unhide)\s*\(\s*\)")
+MARKDOWN_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+CODE_FENCE_RE = re.compile(r"^\s*```")
+
+
+def is_prod_source(rel: str) -> bool:
+    return rel.endswith(".swift") and rel.startswith("Sources/") and not rel.startswith(PROBE_PREFIX)
+
+
+def strip_swift_comment(line: str) -> str:
+    idx = line.find("//")
+    return line if idx < 0 else line[:idx]
+
+
+def declared_package_dirs(root: Path) -> set[str]:
+    if not (root / "Package.swift").is_file():
+        return set()
+    raw = subprocess.check_output(["swift", "package", "describe", "--type", "json"], cwd=root, text=True)
+    desc = json.loads(raw)
+    dirs = {t["path"].rstrip("/") + "/" for t in desc.get("targets", []) if t.get("path")}
+    dirs.update(EXTRA_OWNED_DIRS)
+    return dirs
+
+
+def listed_files(root: Path) -> list[str]:
+    out = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+    )
+    files = [p for p in out.decode("utf-8").split("\0") if p]
+    return [f for f in files if (root / f).is_file()]
+
+
+def check_repo(root: Path, files: list[str] | None = None, allowed_dirs: set[str] | None = None) -> list[str]:
+    findings: list[str] = []
+    if files is None:
+        files = listed_files(root)
+    if allowed_dirs is None:
+        allowed_dirs = declared_package_dirs(root)
+
+    swift_or_c_exts = (".swift", ".m", ".c", ".h")
+
+    for rel in sorted(files):
+        full = root / rel
+        if not full.is_file():
+            continue
+
+        # 1. Source inventory: every tracked Swift/ObjC/C file under Sources/ or Tests/ belongs to a target.
+        if (rel.startswith("Sources/") or rel.startswith("Tests/")) and rel.endswith(swift_or_c_exts):
+            if allowed_dirs and not any(rel.startswith(prefix) for prefix in allowed_dirs):
+                findings.append(
+                    f"{rel}:1 kosmos/source-inventory: source file is not owned by any Package.swift target. "
+                    "Move it into a declared target or remove the orphan file."
+                )
+
+        if not rel.endswith(".swift"):
+            continue
+
+        prod = is_prod_source(rel)
+        lines = full.read_text(encoding="utf-8", errors="replace").splitlines()
+
+        # 2. Max lines for production Swift files.
+        if prod and len(lines) > MAX_PROD_LINES:
+            findings.append(
+                f"{rel}:1 kosmos/max-lines: file has {len(lines)} lines (limit {MAX_PROD_LINES}). "
+                "Split a self-contained responsibility into its own file."
+            )
+
+        # 3. Line-level rules across Swift files.
+        for lineno, line in enumerate(lines, start=1):
+            if SUPPRESSION_RE.search(line):
+                findings.append(
+                    f"{rel}:{lineno} kosmos/suppression: lint or dead-code suppression comments are banned. "
+                    "Fix the finding or update the rule config."
+                )
+
+            code = strip_swift_comment(line)
+
+            m = IMPORT_RE.match(code)
+            if m:
+                mod = m.group(1)
+                if rel.startswith("Sources/KosmosCore/") and mod in CORE_FORBIDDEN_IMPORTS:
+                    findings.append(
+                        f"{rel}:{lineno} kosmos/core-layer: KosmosCore must stay pure and cannot import {mod}."
+                    )
+                if (rel.startswith("Sources/KosmosIPC/") or rel.startswith("Sources/kosmos/")) and mod in IPC_FORBIDDEN_IMPORTS:
+                    findings.append(
+                        f"{rel}:{lineno} kosmos/ipc-no-foundation: {rel.split('/')[1]} must stay fast to launch and cannot import {mod}."
+                    )
+                if mod == "CKosmosSweep" and not rel.startswith(PROBE_PREFIX):
+                    findings.append(
+                        f"{rel}:{lineno} kosmos/private-api-boundary: CKosmosSweep is restricted to kosmos-probe."
+                    )
+
+            if prod and UNCHECKED_SENDABLE_RE.search(code) and rel not in UNCHECKED_SENDABLE_ALLOWLIST:
+                findings.append(
+                    f"{rel}:{lineno} kosmos/unchecked-sendable: new @unchecked Sendable conformance outside the allowlist. "
+                    "Prefer actor isolation, Mutex, or Atomic."
+                )
+
+            if prod and rel not in HIDING_OWNERS and not rel.startswith(HIDING_OWNER_PREFIXES):
+                if AX_MINIMIZE_WRITE_RE.search(code) or APP_HIDE_CALL_RE.search(code):
+                    findings.append(
+                        f"{rel}:{lineno} kosmos/hiding-owner: hiding and minimizing windows is owned by Hiding/AppWorker/KosmosRecovery only."
+                    )
+
+    # 4. Doc link integrity across root guidance and docs/.
+    doc_files = [
+        f for f in files
+        if f in {"AGENTS.md", "README.md", "REVIEW.md"} or (f.startswith("docs/") and f.endswith(".md"))
+    ]
+    for rel in sorted(doc_files):
+        full = root / rel
+        in_fence = False
+        for lineno, line in enumerate(full.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+            if CODE_FENCE_RE.match(line):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for match in MARKDOWN_LINK_RE.finditer(line):
+                target = match.group(1).strip()
+                if not target or target.startswith(("http://", "https://", "mailto:", "#", "file://")):
+                    continue
+                target_path = target.split("#", 1)[0]
+                if not target_path:
+                    continue
+                resolved = (full.parent / target_path).resolve()
+                try:
+                    resolved.relative_to(root.resolve())
+                except ValueError:
+                    findings.append(f"{rel}:{lineno} kosmos/doc-links: link '{target}' escapes repository root.")
+                    continue
+                if not resolved.exists():
+                    findings.append(f"{rel}:{lineno} kosmos/doc-links: broken link '{target}' (missing {target_path}).")
+
+    # 5. Git hooks must be executable when present.
+    for hook in (".githooks/pre-commit", ".githooks/pre-push"):
+        hook_path = root / hook
+        if hook_path.is_file() and not os.access(hook_path, os.X_OK):
+            findings.append(f"{hook}:1 kosmos/hook-executable: git hook must be executable (chmod +x {hook}).")
+
+    return findings
+
+
+def main(argv: list[str]) -> int:
+    root = Path(argv[0]).resolve() if argv else Path(__file__).resolve().parent.parent
+    findings = check_repo(root)
+    for line in findings:
+        print(line)
+    if findings:
+        print(f"lint: {len(findings)} finding(s)", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

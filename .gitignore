@@ -6,3 +6,5 @@ DerivedData/
 /tla/tla2tools.jar
 /tla/.cache/
 /tla/*.out
+__pycache__/
+*.pyc

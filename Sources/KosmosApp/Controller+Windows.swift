@@ -355,7 +355,7 @@ extension Controller {
         guard !hidden().isEmpty else { return }
         Task {
             // An app that does not answer names no window, and the fallback is followed.
-            let keyed = await inventory.worker(pid)?.focusedWindow() ?? nil
+            let keyed = (await inventory.worker(pid)?.focusedWindow()).flatMap { $0 }
             let windows = hidden()
             // Hidden again while the worker answered: the windows wait for the next unhide.
             guard NSRunningApplication(processIdentifier: pid)?.isHidden != true, !windows.isEmpty else { return }

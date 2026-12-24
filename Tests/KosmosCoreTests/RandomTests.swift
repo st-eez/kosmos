@@ -200,7 +200,8 @@ func leavingAndReturningInAnyOrder(seed: UInt64) {
 /// Whether every window that had a point along each axis still has one, and the returning
 /// window got one.
 func keepsOnePoint(_ before: [WindowID: CGRect], _ after: [WindowID: CGRect], returning window: WindowID) -> Bool {
-    after.allSatisfy { id, frame in
+    guard let returned = after[window], returned.width >= 1, returned.height >= 1 else { return false }
+    return after.allSatisfy { id, frame in
         let floor = before[id].map { CGSize(width: min(1, $0.width), height: min(1, $0.height)) } ?? CGSize(width: 1, height: 1)
         return frame.width >= floor.width && frame.height >= floor.height
     }

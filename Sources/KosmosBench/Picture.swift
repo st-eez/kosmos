@@ -20,10 +20,6 @@ public struct Picture: Sendable {
         (self.width, self.height, self.pixels, self.time) = (width, height, pixels, time)
     }
 
-    public init(width: Int, height: Int, fill: UInt32, time: Double = 0) {
-        self.init(width: width, height: height, pixels: Array(repeating: fill, count: width * height), time: time)
-    }
-
     public mutating func fill(_ rect: CGRect, with color: UInt32) {
         let (x0, y0, x1, y1) = clamped(rect)
         guard x0 < x1, y0 < y1 else { return }
@@ -118,11 +114,11 @@ public struct Palette: Sendable {
 
 /// What each pixel of a frame shows: a stub window by its palette index plus 1, the
 /// wallpaper, or anything else.
-public enum Label {
-    public static let other: UInt8 = 0
-    public static let wallpaper: UInt8 = 255
+enum Label {
+    static let other: UInt8 = 0
+    static let wallpaper: UInt8 = 255
 
-    public static func of(_ picture: Picture, palette: Palette, wallpaper: Picture?) -> [UInt8] {
+    static func of(_ picture: Picture, palette: Palette, wallpaper: Picture?) -> [UInt8] {
         var labels = [UInt8](repeating: other, count: picture.pixels.count)
         picture.pixels.withUnsafeBufferPointer { pixels in
             labels.withUnsafeMutableBufferPointer { labels in

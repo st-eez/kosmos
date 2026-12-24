@@ -205,8 +205,8 @@ actor AppWorker {
     }
 
     private func zoomButtonEnabled(_ window: AXUIElement) -> Bool? {
-        guard let button = try? copy(window, kAXZoomButtonAttribute) else { return nil }
-        return (try? copy(button as! AXUIElement, kAXEnabledAttribute)) as? Bool
+        guard let button = (try? copy(window, kAXZoomButtonAttribute)).flatMap(asAXElement) else { return nil }
+        return (try? copy(button, kAXEnabledAttribute)) as? Bool
     }
 
     nonisolated var answers: Bool { !backedOff.load(ordering: .relaxed) }
@@ -214,8 +214,8 @@ actor AppWorker {
     /// The outer nil means the app did not answer; the inner nil, that it has no focused window.
     func focusedWindow() -> WindowID?? {
         do {
-            guard let element = try copy(app, kAXFocusedWindowAttribute) else { return .some(nil) }
-            let id = track(element as! AXUIElement)
+            guard let element = try copy(app, kAXFocusedWindowAttribute).flatMap(asAXElement) else { return .some(nil) }
+            let id = track(element)
             return backoff.backedOff ? nil : .some(id)
         } catch {
             return nil
@@ -476,10 +476,19 @@ actor AppWorker {
 
     private func frame(_ element: AXUIElement) -> CGRect? {
         var origin = CGPoint.zero, size = CGSize.zero
-        guard let p = try? copy(element, kAXPositionAttribute), let s = try? copy(element, kAXSizeAttribute),
-              AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(s as! AXValue, .cgSize, &size)
+        guard let p = (try? copy(element, kAXPositionAttribute)).flatMap(asAXValue),
+              let s = (try? copy(element, kAXSizeAttribute)).flatMap(asAXValue),
+              AXValueGetValue(p, .cgPoint, &origin), AXValueGetValue(s, .cgSize, &size)
         else { return nil }
         return CGRect(origin: origin, size: size)
+    }
+
+    private func asAXElement(_ value: CFTypeRef) -> AXUIElement? {
+        CFGetTypeID(value) == AXUIElementGetTypeID() ? unsafeDowncast(value, to: AXUIElement.self) : nil
+    }
+
+    private func asAXValue(_ value: CFTypeRef) -> AXValue? {
+        CFGetTypeID(value) == AXValueGetTypeID() ? unsafeDowncast(value, to: AXValue.self) : nil
     }
 
     /// On the observer's thread: a focus change is stamped and checked against the front

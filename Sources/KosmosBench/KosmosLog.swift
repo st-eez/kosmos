@@ -2,13 +2,13 @@ import Foundation
 
 /// A line of Kosmos's log as `log stream --style compact` prints it:
 /// `2026-09-25 12:33:16.316 I  Kosmos[54212:224e5ac] [io.github.st-eez.kosmos:slide] 8 of 8 ...`.
-public struct LogLine: Sendable {
+struct LogLine: Sendable {
     /// Seconds since 1970, to the millisecond the log prints.
-    public let time: Double
-    public let category: String
-    public let message: String
+    let time: Double
+    let category: String
+    let message: String
 
-    public init?(_ line: Substring, calendar: Calendar = .current) {
+    init?(_ line: Substring, calendar: Calendar = .current) {
         let marker = "[io.github.st-eez.kosmos:"
         guard line.count > 23, let open = line.range(of: marker), let close = line[open.upperBound...].firstIndex(of: "]") else {
             return nil
@@ -26,37 +26,37 @@ public struct LogLine: Sendable {
 
     /// Whether the line is about the window: it starts with the window's id, or it is a display
     /// frame's line that says where the window shows.
-    public func isAbout(_ window: String) -> Bool {
+    func isAbout(_ window: String) -> Bool {
         message.hasPrefix("\(window) ") || message.contains("; \(window) shown at ")
     }
 }
 
 /// What Kosmos logged about one step: its switches, slides, writes and display link frames.
-public struct Facts: Sendable {
+struct Facts: Sendable {
     /// Milliseconds: each switch's total from its command to its batch confirmed, and the
     /// wait for writes to land before its batch went.
-    public var switches: [Double] = []
-    public var held: [Double] = []
+    var switches: [Double] = []
+    var held: [Double] = []
     /// Milliseconds from each slide's write to its landing.
-    public var landed: [Double] = []
-    public var slid = 0, popped = 0, unlanded = 0, ended = 0, jumped = 0
+    var landed: [Double] = []
+    var slid = 0, popped = 0, unlanded = 0, ended = 0, jumped = 0
     /// Milliseconds each switch's batch completion held the main actor: its bridge time less
     /// the parts the line names.
-    public var completions: [Double] = []
+    var completions: [Double] = []
     /// Display frames each slide and pop stepped, about 46 over 0.38 s at 120 Hz.
-    public var stepped: [Int] = []
+    var stepped: [Int] = []
     /// Milliseconds between the reads that follow a landing write, each run's time over its
     /// reads.
-    public var readGaps: [Double] = []
+    var readGaps: [Double] = []
     /// WindowServer's Space membership events, from the inventory's debug lines.
-    public var memberships = 0
+    var memberships = 0
     /// Milliseconds: the slowest slide display frame's step, the wait for its lock included,
     /// and the slowest Accessibility write.
-    public var slowestFrame: Double?
-    public var slowestWrite: Double?
-    public var failed = 0
+    var slowestFrame: Double?
+    var slowestWrite: Double?
+    var failed = 0
 
-    public init(_ lines: [LogLine]) {
+    init(_ lines: [LogLine]) {
         for line in lines {
             let message = line.message
             if let match = message.firstMatch(of: #/^switch to \S+: .*total ([0-9.]+) ms, (\w+)/#) {

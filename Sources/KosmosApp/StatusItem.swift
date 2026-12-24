@@ -1,5 +1,4 @@
 import AppKit
-import KosmosIPC
 import ServiceManagement
 
 /// Its image changes with Kosmos's state and never during a command: a status item that

@@ -15,7 +15,6 @@
 //                                   With `watch` it writes nothing and only logs the changes.
 import AppKit
 import KosmosCore
-import KosmosSkyLight
 
 private struct Change {
     let window: UInt32, at: Date, frame: CGRect

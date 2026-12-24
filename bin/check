@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Single deterministic check entrypoint for Kosmos (inspired by Argos's bin/check)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+USAGE = "usage: bin/check [--force]: build+warnings, tests, worker lifecycle, swiftlint, periphery dead code, and repo rules"
+
+SWIFT_WARNING_RE = re.compile(r"^/.*:\d+:\d+:\s+warning:\s+", re.MULTILINE)
+
+
+def tree_hash(root: Path) -> str:
+    out = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=root,
+    )
+    h = hashlib.sha256()
+    for rel in sorted(p for p in out.decode("utf-8").split("\0") if p):
+        path = root / rel
+        if not path.is_file():
+            continue
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        h.update(oct(path.stat().st_mode & 0o777).encode("ascii"))
+        h.update(b"\0")
+        h.update(path.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def runs_file() -> Path:
+    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+    return state / "kosmos" / "check-runs.jsonl"
+
+
+def last_passed(log_path: Path, key: str) -> dict | None:
+    if not log_path.is_file():
+        return None
+    for line in reversed(log_path.read_text(encoding="utf-8", errors="replace").splitlines()):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if row.get("key") == key:
+            return row if row.get("result") == "passed" else None
+    return None
+
+
+def record_run(log_path: Path, row: dict) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
+
+
+def run_stage(name: str, cmd: list[str], cwd: Path, fail_on_swift_warning: bool = False) -> bool:
+    t0 = time.monotonic()
+    proc = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    dt = time.monotonic() - t0
+    ok = proc.returncode == 0
+    if ok and fail_on_swift_warning and SWIFT_WARNING_RE.search(proc.stdout):
+        ok = False
+    if ok:
+        print(f"check: {name} passed in {dt:.1f}s")
+        return True
+    print(f"check: {name} failed ({dt:.1f}s):")
+    print(proc.stdout.rstrip())
+    return False
+
+
+def main(argv: list[str]) -> int:
+    if any(a != "--force" for a in argv):
+        print(USAGE, file=sys.stderr)
+        return 2
+    force = "--force" in argv
+    root = Path(__file__).resolve().parent.parent
+    log_path = runs_file()
+    before = tree_hash(root)
+    if not force:
+        hit = last_passed(log_path, before)
+        if hit:
+            print(f"check: this tree already passed bin/check at {hit['time']} in {hit['dir']}, skipping (--force reruns)")
+            return 0
+
+    bin_path = Path(
+        subprocess.check_output(["swift", "build", "--show-bin-path"], cwd=root, text=True).strip()
+    )
+    index_store = str(bin_path / "index" / "store")
+
+    t0 = time.monotonic()
+    stages: list[tuple[str, list[str], bool]] = [
+        ("build + strict warnings", ["swift", "build", "--build-tests", "--enable-index-store", "-Xswiftc", "-warnings-as-errors"], True),
+        ("unit tests", ["swift", "test", "--skip-build"], False),
+        ("worker lifecycle", ["script/check-app-worker.sh"], False),
+        ("swiftlint", ["swiftlint", "lint", "--strict", "--quiet", "--config", ".swiftlint.yml"], False),
+        ("swiftlint (prod safety)", ["swiftlint", "lint", "--strict", "--quiet", "--config", ".swiftlint-prod.yml"], False),
+        ("dead code (periphery)", ["periphery", "scan", "--index-store-path", index_store], False),
+        ("repo rules", ["bin/lint"], False),
+        ("repo rule tests", ["python3", "-m", "unittest", "discover", "-s", "Tests/RepoChecks", "-p", "test_*.py"], False),
+    ]
+
+    ok = True
+    for name, cmd, warn_fail in stages:
+        if not run_stage(name, cmd, root, fail_on_swift_warning=warn_fail):
+            ok = False
+            # Stop early only if the build itself failed (downstream stages depend on it).
+            if name == "build + strict warnings":
+                break
+
+    wall = round(time.monotonic() - t0, 1)
+    after = tree_hash(root)
+    result = "failed" if not ok else ("passed" if after == before else "passed-tree-changed")
+    record_run(log_path, {
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "dir": str(root),
+        "key": before,
+        "result": result,
+        "wall_s": wall,
+    })
+    if ok:
+        if result != "passed":
+            print("check: tree changed during the run, so the result was not cached")
+        print(f"check: passed in {wall:.1f}s")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

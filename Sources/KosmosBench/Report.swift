@@ -1,34 +1,29 @@
 import Foundation
 
 /// One step of the run as the summary needs it.
-public struct Record: Sendable {
-    public let number: Int
-    public let rep: Int
-    public let action: String
-    public let expect: Expect
-    public let sent: Double
-    public let settle: Screen.Settle
-    public let analysis: Analysis
+struct Record: Sendable {
+    let number: Int
+    let rep: Int
+    let action: String
+    let expect: Expect
+    let sent: Double
+    let settle: Screen.Settle
+    let analysis: Analysis
     /// Kosmos's log from the send to the settle.
-    public var log: [LogLine] = []
+    var log: [LogLine] = []
     /// When the screen had settled, so what comes after it belongs to no step.
-    public var end = Double.infinity
+    var end = Double.infinity
 
-    public init(number: Int, rep: Int, action: String, expect: Expect, sent: Double, settle: Screen.Settle, analysis: Analysis) {
-        (self.number, self.rep, self.action, self.expect, self.sent, self.settle, self.analysis) =
-            (number, rep, action, expect, sent, settle, analysis)
-    }
-
-    public var stalls: [Event] { analysis.events.filter { $0.kind == .stall } }
-    public var skips: [Event] { analysis.events.filter { $0.kind == .skip } }
-    public var jumps: [Event] { analysis.events.filter { $0.kind == .jump || $0.kind == .backward } }
-    public var displaced: [Event] { analysis.events.filter { $0.kind == .displaced } }
+    var stalls: [Event] { analysis.events.filter { $0.kind == .stall } }
+    var skips: [Event] { analysis.events.filter { $0.kind == .skip } }
+    var jumps: [Event] { analysis.events.filter { $0.kind == .jump || $0.kind == .backward } }
+    var displaced: [Event] { analysis.events.filter { $0.kind == .displaced } }
     /// Frames with a flash, a partial change or a revert.
-    public var flashes: [Event] { analysis.events.filter { [.flash, .partial, .revert].contains($0.kind) } }
+    var flashes: [Event] { analysis.events.filter { [.flash, .partial, .revert].contains($0.kind) } }
 }
 
 /// Nearest rank, as script/bench-relayout.sh takes them.
-public func percentile(_ values: [Double], _ fraction: Double) -> Double? {
+func percentile(_ values: [Double], _ fraction: Double) -> Double? {
     guard !values.isEmpty else { return nil }
     let sorted = values.sorted()
     return sorted[max(0, Int((Double(sorted.count) * fraction).rounded(.up)) - 1)]
@@ -36,7 +31,7 @@ public func percentile(_ values: [Double], _ fraction: Double) -> Double? {
 
 /// The summary: per action, in the order the run first took each, what the screen showed,
 /// then what Kosmos logged.
-public func summary(_ records: [Record]) -> String {
+func summary(_ records: [Record]) -> String {
     var actions: [String] = []
     for record in records where !actions.contains(record.action) { actions.append(record.action) }
     func cell(_ values: [Double], _ format: String = "%.1f") -> String {

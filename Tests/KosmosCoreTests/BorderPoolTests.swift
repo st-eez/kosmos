@@ -9,8 +9,8 @@ private let from = CGRect(x: 100, y: 100, width: 500, height: 300)
 private let to = CGRect(x: 1200, y: 100, width: 500, height: 300)
 
 private struct Pooled: Equatable {
-    var number: Int
-    var display: DisplayID
+    let number: Int
+    let display: DisplayID
 }
 
 /// Border windows made so far, numbered from 1.

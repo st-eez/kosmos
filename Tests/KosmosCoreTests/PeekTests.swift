@@ -33,7 +33,7 @@ private let edge = CGRect(x: 1919, y: 40, width: 945, height: 1035)
     #expect(PeekEdge.frame(CGSize(width: 800, height: 1060), on: main, besides: [])?.frame.minY == 20)
 }
 
-private func ready(_ window: WindowID) -> Peeks.Preparation { .ready(rest: rest, edge: edge) }
+private func ready(_: WindowID) -> Peeks.Preparation { .ready(rest: rest, edge: edge) }
 
 /// The peek's action when there is exactly one of that kind.
 private func only(_ actions: [Peeks.Action]) -> Peeks.Action? { actions.count == 1 ? actions[0] : nil }

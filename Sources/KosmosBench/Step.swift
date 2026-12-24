@@ -3,30 +3,26 @@ import Foundation
 import KosmosCore
 
 /// What the run holds constant from step to step.
-public struct Scene: Sendable {
-    public var palette: Palette
+struct Scene: Sendable {
+    var palette: Palette
     /// The display with the workspace empty. Pixels that match it show the desktop.
-    public var wallpaper: Picture?
+    var wallpaper: Picture?
     /// Seconds between the display's refreshes.
-    public var refresh: Double
+    var refresh: Double
     /// Whether a window of Steve's, which no palette color finds, is on the workspace. It is
     /// then what the stub windows, the wallpaper and the stub windows' borders leave.
-    public var real: Bool
-
-    public init(palette: Palette, wallpaper: Picture?, refresh: Double, real: Bool) {
-        (self.palette, self.wallpaper, self.refresh, self.real) = (palette, wallpaper, refresh, real)
-    }
+    var real: Bool
 }
 
 /// What a step should show between its state before and after: one change at once, as a
 /// workspace switch or a focus move, or windows sliding along the easing.
-public enum Expect: String, Sendable {
+enum Expect: String, Sendable {
     case instant, slide
 }
 
 /// A frame that a correct transition would not show.
-public struct Event: Sendable {
-    public enum Kind: String, Sendable {
+struct Event: Sendable {
+    enum Kind: String, Sendable {
         /// Pixels that match neither the state before nor the state after, outside every
         /// sliding window's frame.
         case flash
@@ -50,60 +46,60 @@ public struct Event: Sendable {
         case displaced
     }
 
-    public let kind: Kind
-    public let frame: Int
+    let kind: Kind
+    let frame: Int
     /// What the frame shows wrong: `window N` by palette index, `border`, `wallpaper` or
     /// `other`, or for a motion event the window.
-    public let what: String
-    public let detail: String
+    let what: String
+    let detail: String
     /// For a stall its milliseconds, and for a jump its pixels past the easing.
-    public var amount: Double?
+    var amount: Double?
     /// The pixels the event is about, by index, for its picture.
-    public var pixels: [Int32] = []
+    var pixels: [Int32] = []
     /// For a motion event, where the easing put the window, and where it showed.
-    public var expected: CGRect?
-    public var shown: CGRect?
+    var expected: CGRect?
+    var shown: CGRect?
     /// For a stall, when the window last moved.
-    public var since: Double?
+    var since: Double?
     /// For a motion event of a stub window, its palette index.
-    public var window: Int?
+    var window: Int?
 }
 
-public struct Row: Sendable {
-    public let frame: Int
-    public let time: Double
+struct Row: Sendable {
+    let frame: Int
+    let time: Double
     /// Pixels that differ from the frame before, the state before the step and the state
     /// after it.
-    public let changed: Int
-    public let fromBefore: Int
-    public let fromAfter: Int
+    let changed: Int
+    let fromBefore: Int
+    let fromAfter: Int
     /// Pixels that match neither state, and of them those no sliding window explains.
-    public let neither: Int
-    public let flagged: Int
+    let neither: Int
+    let flagged: Int
 }
 
-public struct Analysis: Sendable {
+struct Analysis: Sendable {
     /// Milliseconds from the command's send to the first changed frame.
-    public var latency: Double?
+    var latency: Double?
     /// Changed frames from the first to the last.
-    public var frames: Int
+    var frames: Int
     /// Milliseconds from the first changed frame to the last.
-    public var span: Double
+    var span: Double
     /// Milliseconds from the send to the start of the earliest slide.
-    public var began: Double?
+    var began: Double?
     /// In a step expected at once, milliseconds from the send to the last change of the
     /// windows, of the borders, and of the title bar buttons that show which window is key.
-    public var windows: Double?
-    public var border: Double?
-    public var keyed: Double?
-    public var events: [Event]
-    public var rows: [Row]
-    public var tracks: [Track]
+    var windows: Double?
+    var border: Double?
+    var keyed: Double?
+    var events: [Event]
+    var rows: [Row]
+    var tracks: [Track]
 }
 
 /// Measures one step from the frame before its command and the changed frames after it,
 /// the last of them the settled state.
-public func analyze(_ expect: Expect, sent: Double, before: Picture, frames: [Picture], scene: Scene) -> Analysis {
+func analyze(_ expect: Expect, sent: Double, before: Picture, frames: [Picture], scene: Scene) -> Analysis {
     guard let after = frames.last else {
         return Analysis(latency: nil, frames: 0, span: 0, began: nil, windows: nil, border: nil, keyed: nil, events: [], rows: [],
                         tracks: [])

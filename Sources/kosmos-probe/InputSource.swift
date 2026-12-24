@@ -22,7 +22,6 @@ import AppKit
 
 private struct InputSeen {
     let type: CGEventType
-    let at: Double
     let sourcePID: Int64
     let sourceState: Int64
     let targetPID: Int64
@@ -85,7 +84,7 @@ private final class ClickView: NSView {
         tap: .cgAnnotatedSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
         eventsOfInterest: types.reduce(0) { $0 | CGEventMask(1) << $1.rawValue },
         callback: { _, type, event, _ in
-            let record = InputSeen(type: type, at: uptime(),
+            let record = InputSeen(type: type,
                               sourcePID: event.getIntegerValueField(.eventSourceUnixProcessID),
                               sourceState: event.getIntegerValueField(.eventSourceStateID),
                               targetPID: event.getIntegerValueField(.eventTargetUnixProcessID),

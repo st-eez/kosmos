@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+git_dir=$(cd "$(git rev-parse --git-dir)" && pwd -P)
+common_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+if [ "$git_dir" = "$common_dir" ]; then
+  top=$(git rev-parse --show-toplevel)
+  echo "pre-commit: refusing commit in the main checkout ($top)." >&2
+  echo "Work in a worktree instead: git -C $top worktree add ~/.worktrees/$(basename "$top")/<name> -b <branch> origin/main" >&2
+  exit 1
+fi

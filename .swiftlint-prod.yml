@@ -1,0 +1,9 @@
+included:
+  - Sources
+
+excluded:
+  - Sources/kosmos-probe
+
+only_rules:
+  - force_cast
+  - force_try

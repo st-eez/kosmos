@@ -200,7 +200,6 @@ private struct RevealState {
 }
 
 private struct RevealTrial {
-    let mode: RevealMode
     var states: [RevealState] = []
     /// On CACurrentMediaTime's clock.
     var revealed = 0.0, first = 0.0, second = 0.0, slideStart = 0.0, slideEnd = 0.0
@@ -344,7 +343,7 @@ private struct RevealTrial {
     for mode in chosen {
         var results: [RevealTrial] = []
         for _ in 1...count {
-            var trial = RevealTrial(mode: mode)
+            var trial = RevealTrial()
             child.send("front")
             pumpEvents(0.05)
             trial.states.append(state("ordered front"))

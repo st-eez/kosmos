@@ -9,9 +9,9 @@ import Testing
     private final class Marker {}
 
     struct Output: Equatable {
-        var status: Int32
-        var stdout: String
-        var stderr: String
+        let status: Int32
+        let stdout: String
+        let stderr: String
     }
 
     static func run(_ args: [String], socketPath: String) throws -> Output {
