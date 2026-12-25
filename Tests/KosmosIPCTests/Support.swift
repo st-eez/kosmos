@@ -1,8 +1,25 @@
 import Darwin
+import Dispatch
 import Foundation
 import Synchronization
 import Testing
 @testable import KosmosIPC
+
+private let blockingIO = DispatchQueue(label: "kosmos.ipc.test-io", attributes: .concurrent)
+
+/// Runs blocking socket or subprocess I/O off Swift's cooperative thread pool so parallel tests
+/// cannot starve async continuations or the server's `@MainActor` handlers.
+func offPool<T>(_ work: @escaping @Sendable () throws -> sending T) async throws -> sending T {
+    try await withCheckedThrowingContinuation { continuation in
+        blockingIO.async {
+            do {
+                continuation.resume(returning: try work())
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+}
 
 /// Collects lines written from other threads.
 final class Lines: Sendable {

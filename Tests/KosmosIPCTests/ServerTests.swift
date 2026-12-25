@@ -7,25 +7,29 @@ import Testing
     @Test func answersCommands() async throws {
         let test = try TestServer()
         defer { test.stop() }
-        #expect(try IPCClient.send(["ping"], socketPath: test.socketPath) == Response(stdout: "pong"))
-        #expect(try IPCClient.send(["fail"], socketPath: test.socketPath)
+        let path = test.socketPath
+        #expect(try await offPool { try IPCClient.send(["ping"], socketPath: path) } == Response(stdout: "pong"))
+        #expect(try await offPool { try IPCClient.send(["fail"], socketPath: path) }
             == Response(exitCode: 3, stdout: "partial", stderr: "failed"))
-        #expect(try IPCClient.send(["say", "héllo \"wörld\"", ""], socketPath: test.socketPath).stdout
+        #expect(try await offPool { try IPCClient.send(["say", "héllo \"wörld\"", ""], socketPath: path) }.stdout
             == "say héllo \"wörld\" ")
     }
 
     @Test func answersBadRequestsWithAnError() async throws {
         let test = try TestServer()
         defer { test.stop() }
+        let path = test.socketPath
         let cases: [([UInt8], String)] = [
             (frame(Array("{not json".utf8)), "malformed message: expected a key at byte 1"),
             ([0xFF, 0xFF, 0xFF, 0xFF], "exceeds the limit"),
             (frame(Array(#"{"protocol":9,"args":["ping"]}"#.utf8)), "this CLI speaks protocol 9"),
         ]
         for (bytes, message) in cases {
-            let connection = try ClientConnection(socketPath: test.socketPath)
-            try connection.write(bytes, deadline: .now + .seconds(5))
-            let body = try #require(try connection.readFrame(deadline: .now + .seconds(5)))
+            let body = try #require(try await offPool {
+                let connection = try ClientConnection(socketPath: path)
+                try connection.write(bytes, deadline: .now + .seconds(5))
+                return try connection.readFrame(deadline: .now + .seconds(5))
+            })
             let response = try Response(decoding: body)
             #expect(response.exitCode == 1)
             #expect(response.stderr.hasPrefix("kosmos: "))
@@ -36,16 +40,23 @@ import Testing
     @Test func rejectsClientsOfAnotherUser() async throws {
         let test = try TestServer(allowedUID: getuid() + 1)
         defer { test.stop() }
-        #expect(throws: IPCError.closed) { try IPCClient.send(["ping"], socketPath: test.socketPath) }
+        let path = test.socketPath
+        await #expect(throws: IPCError.closed) {
+            try await offPool { try IPCClient.send(["ping"], socketPath: path) }
+        }
         #expect(test.log.all == ["rejected a client from pid \(getpid()) with uid \(getuid())"])
     }
 
     @Test func closesAClientThatSendsNoRequest() async throws {
         let test = try TestServer()
         defer { test.stop() }
-        let connection = try ClientConnection(socketPath: test.socketPath)
+        let path = test.socketPath
         let start = ContinuousClock.now
-        #expect(try connection.readFrame(deadline: .now + .seconds(5)) == nil)
+        let frame = try await offPool {
+            let connection = try ClientConnection(socketPath: path)
+            return try connection.readFrame(deadline: .now + .seconds(5))
+        }
+        #expect(frame == nil)
         #expect(ContinuousClock.now - start >= .milliseconds(900))
     }
 
@@ -61,11 +72,11 @@ import Testing
         let test = try TestServer(handler: handler)
         defer { test.stop() }
         let path = test.socketPath
-        let slow = Task.detached { try IPCClient.send(["slow"], socketPath: path) }
+        async let slow = offPool { try IPCClient.send(["slow"], socketPath: path) }
         try await waitUntil { await gate.isWaiting }
-        #expect(try IPCClient.send(["ping"], socketPath: path).stdout == "pong")
+        #expect(try await offPool { try IPCClient.send(["ping"], socketPath: path) }.stdout == "pong")
         await gate.open()
-        #expect(try await slow.value.stdout == "done")
+        #expect(try await slow.stdout == "done")
     }
 
     @Test func survivesAClientThatLeavesBeforeItsResponse() async throws {
@@ -76,21 +87,24 @@ import Testing
         }
         let test = try TestServer(handler: handler)
         defer { test.stop() }
-        var connection: ClientConnection? = try ClientConnection(socketPath: test.socketPath)
-        try connection?.write(frame(Request(args: ["ping"]).encoded), deadline: .now + .seconds(5))
+        let path = test.socketPath
+        let connection = try await offPool {
+            let connection = try ClientConnection(socketPath: path)
+            try connection.write(frame(Request(args: ["ping"]).encoded), deadline: .now + .seconds(5))
+            return connection
+        }
         try await waitUntil { await gate.isWaiting }
-        connection = nil
+        _ = consume connection
         await gate.open()
         // Writing the response to the closed socket must fail with EPIPE instead of raising
         // SIGPIPE, which would end this process.
-        let path = test.socketPath
-        let next = Task.detached { try IPCClient.send(["ping"], socketPath: path) }
+        async let next = offPool { try IPCClient.send(["ping"], socketPath: path) }
         try await waitUntil { await gate.isWaiting }
         await gate.open()
-        #expect(try await next.value.stdout == "pong")
+        #expect(try await next.stdout == "pong")
     }
 
-    @Test func replacesAStaleSocketAndRestarts() throws {
+    @Test func replacesAStaleSocketAndRestarts() async throws {
         let directory = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let path = directory + "/ipc.sock"
@@ -99,16 +113,18 @@ import Testing
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         #expect(try withSocketAddress(path) { bind(fd, $0, $1) } == 0)
         close(fd)
-        #expect(throws: IPCError.notRunning(socketPath: path)) { try IPCClient.send(["ping"], socketPath: path) }
+        await #expect(throws: IPCError.notRunning(socketPath: path)) {
+            try await offPool { try IPCClient.send(["ping"], socketPath: path) }
+        }
 
         let first = try IPCServer(socketPath: path, log: { _ in }, handler: testCommands)
-        #expect(try IPCClient.send(["ping"], socketPath: path).stdout == "pong")
+        #expect(try await offPool { try IPCClient.send(["ping"], socketPath: path) }.stdout == "pong")
         first.stop()
         #expect(access(path, F_OK) != 0)
 
         let second = try IPCServer(socketPath: path, log: { _ in }, handler: testCommands)
         defer { second.stop() }
-        #expect(try IPCClient.send(["ping"], socketPath: path).stdout == "pong")
+        #expect(try await offPool { try IPCClient.send(["ping"], socketPath: path) }.stdout == "pong")
     }
 
     @Test func checksTheSocketDirectory() throws {
@@ -131,31 +147,35 @@ import Testing
 }
 
 @Suite struct HeldRequestTests {
-    @Test func aHeldResponseKeepsTheConnectionForTheClientsNextRequest() throws {
+    @Test func aHeldResponseKeepsTheConnectionForTheClientsNextRequest() async throws {
         let ends = Lines()
         let test = try peekServer(ends: ends, note: "kosmos: ended early")
         defer { test.stop() }
-        let (response, held) = try IPCClient.open(["peek", "5"], socketPath: test.socketPath, timeout: .seconds(5))
-        #expect(response == Response(stdout: "ignored", held: true))
-        let end = try #require(held)
-        #expect(ends.all.isEmpty)
-        #expect(try end.end(["ended", "3"]) == Response(stderr: "kosmos: ended early"))
-        #expect(ends.all == ["ended 3"])
-        // Other clients go on meanwhile, and get no hold.
-        let (plain, none) = try IPCClient.open(["ping"], socketPath: test.socketPath, timeout: .seconds(5))
-        #expect(plain == Response(stdout: "pong") && none == nil)
+        let path = test.socketPath
+        try await offPool {
+            let (response, held) = try IPCClient.open(["peek", "5"], socketPath: path, timeout: .seconds(5))
+            #expect(response == Response(stdout: "ignored", held: true))
+            let end = try #require(held)
+            #expect(ends.all.isEmpty)
+            #expect(try end.end(["ended", "3"]) == Response(stderr: "kosmos: ended early"))
+            #expect(ends.all == ["ended 3"])
+            // Other clients go on meanwhile, and get no hold.
+            let (plain, none) = try IPCClient.open(["ping"], socketPath: path, timeout: .seconds(5))
+            #expect(plain == Response(stdout: "pong") && none == nil)
+        }
     }
 
     @Test func aClientThatClosesReleasesTheHold() async throws {
         let ends = Lines()
         let test = try peekServer(ends: ends)
         defer { test.stop() }
-        var held = try IPCClient.open(["peek", "5"], socketPath: test.socketPath, timeout: .seconds(5)).held
+        let path = test.socketPath
+        var held = try await offPool { try IPCClient.open(["peek", "5"], socketPath: path, timeout: .seconds(5)).held }
         #expect(held != nil)
         held = nil
         try await waitUntil { ends.all == ["closed"] }
         // send closes the connection on return.
-        #expect(try IPCClient.send(["peek", "5"], socketPath: test.socketPath).held)
+        #expect(try await offPool { try IPCClient.send(["peek", "5"], socketPath: path) }.held)
         try await waitUntil { ends.all == ["closed", "closed"] }
     }
 
@@ -170,10 +190,14 @@ import Testing
             }
         })
         defer { test.stop() }
-        var connection: ClientConnection? = try ClientConnection(socketPath: test.socketPath)
-        try connection?.write(frame(Request(args: ["peek", "5"]).encoded), deadline: .now + .seconds(5))
+        let path = test.socketPath
+        let connection = try await offPool {
+            let connection = try ClientConnection(socketPath: path)
+            try connection.write(frame(Request(args: ["peek", "5"]).encoded), deadline: .now + .seconds(5))
+            return connection
+        }
         try await waitUntil { await gate.isWaiting }
-        connection = nil
+        _ = consume connection
         await gate.open()
         try await waitUntil { ends.all == ["closed"] }
     }

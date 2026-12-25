@@ -23,15 +23,6 @@ the next Kosmos within 5 s, keeps the hidden
 windows, but launch at login counts the kill as a crash and starts the old build again at
 once, so the script would turn launch at login off first.
 
-## Run check-app-worker.sh with the tests
-
-`script/check-app-worker.sh` alone checks the worker's frame-write restoration and the quit
-hook through a direct terminate, SIGTERM and SIGTERM while a menu tracks. `swift test` and
-`script/test-install.sh` don't run it, so a revert of the SIGTERM fix passes the tests that
-AGENTS.md asks for before a merge. It compiles app sources against built objects outside
-SwiftPM, so it would join as a step beside `swift test`, in AGENTS.md or a script that runs
-both.
-
 ## Check live that a tiled window goes back when it stays smaller than its tile
 
 Kosmos retries a write that reads back larger than the tile, but takes one that reads back
