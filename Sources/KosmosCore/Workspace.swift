@@ -49,6 +49,7 @@ struct Pending: Sendable {
     let frameBeforeFullscreen: CGRect?
     var stamp: UInt64?
     var hint: RestoreHint?
+    let agentPlaced: Bool
 }
 
 /// Where a window stood when it left the tree, as the windows it stood among, which outlive

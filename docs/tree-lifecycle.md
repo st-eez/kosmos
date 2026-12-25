@@ -159,8 +159,9 @@ and native tab pairing (`Tabs`).
   each install.
   - Kosmos writes `layout.json` beside the recovery record, in
     `~/Library/Application Support/Kosmos` (`SavedLayout`, `LayoutFile`). It holds each
-    window's id and workspace, whether it floats, waits parked or covers its display, a
-    floating window's frame from before fullscreen, its focus stamp and its restore hint,
+    window's id and workspace, whether it floats, waits parked, covers its display or was
+    placed for an agent, a floating window's frame from before fullscreen, its focus stamp
+    and its restore hint,
     then the workspace each display shows and the focused workspace and window. A tiled
     window's hint is taken as any hint is, with the fresh hints put back, and a floating or
     parked window keeps the one it has. A window its app closed and kept is left out, as it

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import KosmosCore
 
@@ -209,4 +210,84 @@ private func appRule(workspace: String?, title: String? = nil) -> WindowRule {
     _ = s.drop(at: CGPoint(x: 500, y: 400))
     #expect(s.workspace(of: 500) == "3")
     #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "3")
+}
+
+@Test func agentPlacedSurvivesSavedLayoutRestartAndQuickDoubleRestart() throws {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+    _ = s.perform(.workspace(.named("3")))
+    _ = s.add(465, to: "1")
+    _ = s.add(500, to: "5", agentPlaced: true)
+
+    let encoded = try JSONEncoder().encode(s.savedLayout())
+    let decoded = try JSONDecoder().decode(SavedLayout.self, from: encoded)
+
+    // Quick second restart while 500 is still pending preserves the agent mark too.
+    var mid = deskSession()
+    mid.restore(decoded)
+    let encodedAgain = try JSONEncoder().encode(mid.savedLayout())
+    let decodedAgain = try JSONDecoder().decode(SavedLayout.self, from: encodedAgain)
+
+    var restarted = deskSession()
+    restarted.restore(decodedAgain)
+    _ = restarted.add(465)
+    _ = restarted.add(500)
+
+    // Case A & Case B still hold after restart.
+    #expect(restarted.workspace(of: 500) == "5")
+    #expect(restarted.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
+    #expect(restarted.ruleWorkspace(for: 501, rule: rule, siblings: [465, 500], recent: [465]) == "1")
+}
+
+@Test func savedLayoutWithoutAgentPlacedFieldStillDecodes() throws {
+    let legacyJSON = Data("""
+    {
+      "shown": [{"display": 1, "workspace": "1"}],
+      "focusedWorkspace": "1",
+      "focusedWindow": 465,
+      "windows": [{
+        "window": 465,
+        "workspace": "2",
+        "floating": true,
+        "parked": false,
+        "fullscreen": false,
+        "stale": false
+      }]
+    }
+    """.utf8)
+    let layout = try JSONDecoder().decode(SavedLayout.self, from: legacyJSON)
+    #expect(layout.windows.count == 1)
+    #expect(layout.windows[0].agentPlaced == nil)
+
+    var s = deskSession()
+    s.restore(layout)
+    _ = s.add(465)
+    #expect(s.ruleWorkspace(for: 501, rule: appRule(workspace: "1"), siblings: [465], recent: [465]) == "2")
+}
+
+@Test func retitlingAgentPlacedWindowPreservesAgentMarkWhileUserMovesClearIt() {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+    _ = s.perform(.workspace(.named("3")))
+    _ = s.add(500, to: "5", agentPlaced: true)
+
+    // Title-rule move is not a user action, so 500 remains excluded from ruleWorkspace.
+    _ = s.retitled(500, floating: false, frame: nil, to: "6")
+    #expect(s.workspace(of: 500) == "6")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
+
+    // User move to another monitor clears the agent mark.
+    _ = s.perform(.workspace(.named("6")))
+    _ = s.perform(.moveNodeToMonitor(.direction(.right), focusFollowsWindow: true, wrapAround: false, window: 500))
+    #expect(s.workspace(of: 500) == "3")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "3")
+
+    // Dragging a floating agent-placed window onto another display also clears the agent mark.
+    _ = s.add(600, to: "5", floating: true, agentPlaced: true)
+    _ = s.perform(.workspace(.named("5")))
+    let moved = s.dragged(600, to: CGRect(x: 200, y: 200, width: 400, height: 300),
+                          from: CGRect(x: -800, y: 200, width: 400, height: 300))
+    #expect(moved != nil)
+    #expect(s.workspace(of: 600) == "3")
+    #expect(s.ruleWorkspace(for: 601, rule: rule, siblings: [600], recent: []) == "3")
 }

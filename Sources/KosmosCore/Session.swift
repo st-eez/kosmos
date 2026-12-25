@@ -551,6 +551,7 @@ public struct Session: Sendable {
         case .moveNodeToWorkspace(let target, let follow, let chosen):
             guard let window = chosen ?? focused, let source = home[window], !isParked(window),
                   let name = resolve(target), name != source else { return nil }
+            agentPlaced.remove(window)
             return move(window, from: source, to: name, follow: follow)
         case .focus(let direction, let boundaries) where boundaries != .workspace:
             if let plan = performOnFocused(command, frame: frame) { return plan }
@@ -573,6 +574,7 @@ public struct Session: Sendable {
                   let monitor = Monitor.resolve(target, from: monitor(of: source), in: monitors, wrapAround: wrap),
                   let name = shown[monitor.id], name != source else { return nil }
             let entering: Direction? = if case .direction(let direction) = target { direction } else { nil }
+            agentPlaced.remove(window)
             return move(window, from: source, to: name, follow: follow, entering: entering)
         default:
             return performOnFocused(command, frame: frame)
@@ -736,7 +738,6 @@ public struct Session: Sendable {
             || workspaces[source]!.floating.contains(window) && (source != Self.agent || floatedForLevel.contains(window))
         _ = workspaces[source]!.remove(window)
         mergedFrom[window] = nil
-        agentPlaced.remove(window)
         if let entering, !floating {
             let orientation = workspaces[name]!.root.orientation
             workspaces[name]!.insert(window, first: entering.isForward && orientation == entering.orientation)

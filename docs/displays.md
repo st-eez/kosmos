@@ -19,7 +19,7 @@
   than the one it was laid out for is laid out as it is shown.
 - A new window joins the workspace a rule names (for a whole-app non-`agent` rule,
   following an open managed user window of the same process, excluding agent-placed
-  windows and `agent`, when one exists; [config.md](config.md)), else the focused
+  windows and `agent`, when one exists, [config.md](config.md)), else the focused
   workspace. A window that
   was there when Kosmos launched joins the workspace shown on the display under its
   center, so each keeps its display. AeroSpace does the same (MacWindow.swift). A window

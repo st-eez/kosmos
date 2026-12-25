@@ -28,6 +28,8 @@ public struct SavedLayout: Codable, Equatable, Sendable {
         var levels: [RestoreHint.Level]?
         /// The tree changed after it left, so its hint is stale.
         public var stale: Bool
+        /// Placed for an agent (`kosmos open` or unprompted); omitted when false.
+        public var agentPlaced: Bool? = nil
     }
 
     public var shown: [Shown]
@@ -66,27 +68,31 @@ extension Session {
         for name in names {
             let workspace = workspaces[name]!
             func saved(_ window: WindowID, floating: Bool, parked: Bool = false, fullscreen: Bool = false,
-                       frameBeforeFullscreen: CGRect? = nil, stamp: UInt64?, hint: RestoreHint?) -> SavedLayout.Window {
+                       frameBeforeFullscreen: CGRect? = nil, stamp: UInt64?, hint: RestoreHint?,
+                       agentPlaced: Bool = false) -> SavedLayout.Window {
                 SavedLayout.Window(window: window, workspace: name, floating: floating, parked: parked, fullscreen: fullscreen,
                                    frameBeforeFullscreen: frameBeforeFullscreen, stamp: stamp, levels: hint?.levels,
-                                   stale: hint.map { $0.edits != workspace.edits } ?? false)
+                                   stale: hint.map { $0.edits != workspace.edits } ?? false,
+                                   agentPlaced: agentPlaced ? true : nil)
             }
             func hint(_ window: WindowID) -> RestoreHint? { workspace.hints.first { $0.window == window } }
             windows += workspace.pending.map {
                 saved($0.window, floating: $0.floating, parked: $0.parked, fullscreen: $0.fullscreen,
-                      frameBeforeFullscreen: $0.frameBeforeFullscreen, stamp: $0.stamp, hint: $0.hint)
+                      frameBeforeFullscreen: $0.frameBeforeFullscreen, stamp: $0.stamp, hint: $0.hint,
+                      agentPlaced: $0.agentPlaced)
             }
             windows += workspace.root.windows.map {
-                saved($0, floating: false, fullscreen: workspace.fullscreenWindow == $0, stamp: workspace.stamps[$0], hint: workspace.hint(for: $0))
+                saved($0, floating: false, fullscreen: workspace.fullscreenWindow == $0, stamp: workspace.stamps[$0],
+                      hint: workspace.hint(for: $0), agentPlaced: agentPlaced.contains($0))
             }
             windows += workspace.floating.map {
                 saved($0, floating: true, fullscreen: workspace.fullscreenWindow == $0,
                       frameBeforeFullscreen: workspace.fullscreenWindow == $0 ? workspace.frameBeforeFullscreen : nil,
-                      stamp: workspace.stamps[$0], hint: hint($0))
+                      stamp: workspace.stamps[$0], hint: hint($0), agentPlaced: agentPlaced.contains($0))
             }
             windows += workspace.parked.filter { parkReasons[$0.window] != .closedByApp }.map {
                 saved($0.window, floating: $0.floating, parked: true, frameBeforeFullscreen: $0.frameBeforeFullscreen,
-                      stamp: workspace.stamps[$0.window], hint: hint($0.window))
+                      stamp: workspace.stamps[$0.window], hint: hint($0.window), agentPlaced: agentPlaced.contains($0.window))
             }
         }
         return SavedLayout(shown: monitors.compactMap { monitor in shown[monitor.id].map { SavedLayout.Shown(display: monitor.id, workspace: $0) } },
@@ -147,8 +153,10 @@ extension Session {
     mutating func admitSaved(_ window: WindowID, to name: String, minimum: CGSize, parked reason: ParkReason?,
                              concealed: Bool) -> Plan {
         let monitor = monitor(of: name), before = framesBeforeFullscreen
+        let wasAgentPlaced = workspaces[name]!.pending.first { $0.window == window }?.agentPlaced == true
         workspaces[name]!.admit(window, parked: reason != nil, in: monitor.area, gaps: monitor.gaps)
         home[window] = name
+        if wasAgentPlaced { agentPlaced.insert(window) }
         if minimum != .zero { constrained[window] = minimum }
         if let reason { parkReasons[window] = reason }
         // A window back in fullscreen ends another's.
@@ -178,6 +186,6 @@ extension SavedLayout.Window {
         let hint = levels.map { RestoreHint(window: window, levels: $0, edits: stale ? edits - 1 : edits) }
         let frame = floating ? frameBeforeFullscreen.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } : nil
         return Pending(window: window, floating: floating, parked: parked, fullscreen: fullscreen, frameBeforeFullscreen: frame,
-                       stamp: stamp, hint: hint)
+                       stamp: stamp, hint: hint, agentPlaced: agentPlaced == true)
     }
 }
