@@ -38,7 +38,8 @@
   once that process already has an open managed window of the user's (excluding windows
   placed for an agent, windows on `agent`, and closed-and-kept windows), a new window
   follows the existing process instead of splitting it across workspaces
-  (`Session.ruleWorkspace`). Moving an agent-placed window by hand clears its agent mark.
+  (`Session.ruleWorkspace`). Moving an agent-placed window by hotkey or pointer drag
+  clears its agent mark, while CLI moves keep it.
   Two separate processes with the same bundle identifier do not follow each other. When a
   process already spans workspaces, Kosmos prefers the focused workspace, then another
   shown workspace, then hidden workspaces, breaking ties by focus recency, then the rule's

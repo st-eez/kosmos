@@ -537,7 +537,8 @@ public struct Session: Sendable {
     /// Nil when the command does not apply, such as a focus at the edge. `frame` gives where
     /// a window is now, for a focus in a direction and a floating window's fullscreen and
     /// resize (docs/tree.md).
-    public mutating func perform(_ command: Command, frame: (WindowID) -> CGRect? = { _ in nil }) -> Plan? {
+    public mutating func perform(_ command: Command, from commandSource: CommandSource = .hotkey,
+                                 frame: (WindowID) -> CGRect? = { _ in nil }) -> Plan? {
         defer { check() }
         switch command {
         case .workspace(let target):
@@ -551,8 +552,7 @@ public struct Session: Sendable {
         case .moveNodeToWorkspace(let target, let follow, let chosen):
             guard let window = chosen ?? focused, let source = home[window], !isParked(window),
                   let name = resolve(target), name != source else { return nil }
-            agentPlaced.remove(window)
-            return move(window, from: source, to: name, follow: follow)
+            return move(window, from: source, to: name, follow: follow, byUser: commandSource == .hotkey)
         case .focus(let direction, let boundaries) where boundaries != .workspace:
             if let plan = performOnFocused(command, frame: frame) { return plan }
             guard let name = workspace(on: .direction(direction), wrapAround: boundaries == .allMonitorsWrapping) else { return nil }
@@ -565,7 +565,8 @@ public struct Session: Sendable {
         case .move(let direction, let boundaries) where boundaries != .workspace:
             if let plan = performOnFocused(command) { return plan }
             return perform(.moveNodeToMonitor(.direction(direction), focusFollowsWindow: true,
-                                              wrapAround: boundaries == .allMonitorsWrapping))
+                                              wrapAround: boundaries == .allMonitorsWrapping),
+                           from: commandSource)
         case .focusMonitor(let target, let wrap):
             guard let name = workspace(on: target, wrapAround: wrap) else { return nil }
             return focusShown(name)
@@ -574,8 +575,8 @@ public struct Session: Sendable {
                   let monitor = Monitor.resolve(target, from: monitor(of: source), in: monitors, wrapAround: wrap),
                   let name = shown[monitor.id], name != source else { return nil }
             let entering: Direction? = if case .direction(let direction) = target { direction } else { nil }
-            agentPlaced.remove(window)
-            return move(window, from: source, to: name, follow: follow, entering: entering)
+            return move(window, from: source, to: name, follow: follow, entering: entering,
+                        byUser: commandSource == .hotkey)
         default:
             return performOnFocused(command, frame: frame)
         }
@@ -726,9 +727,9 @@ public struct Session: Sendable {
     }
 
     /// `entering`: the window crosses to another display in this direction, and tiles at the
-    /// edge it enters by.
+    /// edge it enters by. `byUser` clears `agentPlaced` on hotkey and pointer moves only.
     mutating func move(_ window: WindowID, from source: String, to name: String, follow: Bool,
-                       entering: Direction? = nil) -> Plan {
+                       entering: Direction? = nil, byUser: Bool = false) -> Plan {
         let before = framesBeforeFullscreen
         let wasFocused = source == focusedWorkspace && focused == window
         let onScreen = isShown(source)
@@ -738,6 +739,7 @@ public struct Session: Sendable {
             || workspaces[source]!.floating.contains(window) && (source != Self.agent || floatedForLevel.contains(window))
         _ = workspaces[source]!.remove(window)
         mergedFrom[window] = nil
+        if byUser { agentPlaced.remove(window) }
         if let entering, !floating {
             let orientation = workspaces[name]!.root.orientation
             workspaces[name]!.insert(window, first: entering.isForward && orientation == entering.orientation)

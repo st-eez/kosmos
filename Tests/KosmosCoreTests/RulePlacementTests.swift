@@ -187,9 +187,16 @@ private func appRule(workspace: String?, title: String? = nil) -> WindowRule {
     #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [502], recent: []) == "1")
     #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [465, 502], recent: [465]) == "1")
 
-    // Once the user explicitly moves the agent-placed window to workspace 2, it becomes theirs.
-    _ = s.perform(.moveNodeToWorkspace(.named("2"), focusFollowsWindow: false, window: 502))
-    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [502], recent: []) == "2")
+    // An agent moving its own window from the CLI keeps the agentPlaced mark.
+    _ = s.perform(.moveNodeToWorkspace(.named("2"), focusFollowsWindow: false, window: 502), from: .cli)
+    #expect(s.workspace(of: 502) == "2")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [502], recent: []) == "1")
+
+    // Once the user moves the window by hotkey, it becomes theirs.
+    _ = s.perform(.workspace(.named("2")), from: .hotkey)
+    _ = s.perform(.moveNodeToWorkspace(.named("4"), focusFollowsWindow: true), from: .hotkey)
+    #expect(s.workspace(of: 502) == "4")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [502], recent: []) == "4")
 
     // Reopening a parked window for an agent also marks it agentPlaced, and removing cleans up.
     _ = s.add(600, to: "4", parked: .closedByApp)
@@ -276,9 +283,18 @@ private func appRule(workspace: String?, title: String? = nil) -> WindowRule {
     #expect(s.workspace(of: 500) == "6")
     #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
 
-    // User move to another monitor clears the agent mark.
-    _ = s.perform(.workspace(.named("6")))
-    _ = s.perform(.moveNodeToMonitor(.direction(.right), focusFollowsWindow: true, wrapAround: false, window: 500))
+    // CLI move-to-monitor and cross-display move keep the agent mark.
+    _ = s.perform(.workspace(.named("6")), from: .cli)
+    _ = s.perform(.moveNodeToMonitor(.direction(.right), focusFollowsWindow: true, wrapAround: false, window: 500), from: .cli)
+    #expect(s.workspace(of: 500) == "3")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
+
+    _ = s.perform(.move(.left, boundaries: .allMonitors), from: .cli)
+    #expect(s.workspace(of: 500) == "6")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
+
+    // User hotkey cross-display move clears the agent mark.
+    _ = s.perform(.move(.right, boundaries: .allMonitors), from: .hotkey)
     #expect(s.workspace(of: 500) == "3")
     #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "3")
 

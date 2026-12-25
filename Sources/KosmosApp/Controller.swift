@@ -254,7 +254,7 @@ final class Controller {
         }
         reports.commandExecuted(receivedAt: received)
         let focused = session.focused
-        if let plan = session.perform(command, frame: { knownFrame($0) }) {
+        if let plan = session.perform(command, from: source, frame: { knownFrame($0) }) {
             titleWatch.ran(command, focused: focused)
             execute(plan, since: received, fromCommand: true, movePointer: movesPointer(after: .command(command, from: source)))
         }
