@@ -70,6 +70,8 @@ public struct Session: Sendable {
     public internal(set) var lifted: Set<WindowID> = []
     /// Tiled windows that float because their app raised them off level 0 (docs/tree.md).
     public internal(set) var floatedForLevel: Set<WindowID> = []
+    /// Windows Kosmos placed for an agent (`kosmos open` or opened without user input).
+    var agentPlaced: Set<WindowID> = []
     /// The window focused when the restored layout was saved, until Kosmos admits it
     /// (docs/tree-lifecycle.md).
     var savedFocus: WindowID?
@@ -154,6 +156,9 @@ public struct Session: Sendable {
         for window in parkedConcealed where !isParked(window) { problems.append("concealed window \(window) is not parked") }
         for window in floatedForLevel where home[window].map({ workspaces[$0]!.root.path(to: window) != nil }) ?? true {
             problems.append("window \(window) floated for its level is tiled or belongs to no workspace")
+        }
+        for window in agentPlaced where home[window] == nil {
+            problems.append("agent-placed window \(window) belongs to no workspace")
         }
         for window in parkReasons.keys where !isParked(window) { problems.append("window \(window) with a park reason is not parked") }
         for name in names {
@@ -248,7 +253,11 @@ public struct Session: Sendable {
                     -names.firstIndex(of: workspace)!)
         }
         let open = siblings.filter {
-            $0 != window && parkReasons[$0] != .closedByApp && home[$0] != nil && home[$0] != Self.agent
+            $0 != window
+                && !agentPlaced.contains($0)
+                && parkReasons[$0] != .closedByApp
+                && home[$0] != nil
+                && home[$0] != Self.agent
         }
         return open.max { rank($0) < rank($1) }.flatMap { home[$0] } ?? configured
     }
@@ -260,7 +269,7 @@ public struct Session: Sendable {
     /// its workspace is shown, or it parks (docs/hiding.md).
     public mutating func add(_ window: WindowID, to name: String? = nil, at point: CGPoint? = nil,
                              floating: Bool = false, minimum: CGSize = .zero, parked reason: ParkReason? = nil,
-                             concealed: Bool = false) -> Plan {
+                             concealed: Bool = false, agentPlaced: Bool = false) -> Plan {
         defer { check() }
         guard home[window] == nil else { return Plan() }
         if let saved = savedWorkspace(of: window) {
@@ -272,6 +281,7 @@ public struct Session: Sendable {
         fit(window, in: target)
         if workspaces[target]!.focusedWindow == nil { workspaces[target]!.focus(window) }
         home[window] = target
+        if agentPlaced { self.agentPlaced.insert(window) }
         var plan = Plan(frames: frames(of: target))
         if let reason { plan.frames = park([window], because: reason).frames }
         if reason == nil, !isShown(target) { plan.hide = [window] } else if concealed { plan.show = [window] }
@@ -288,6 +298,7 @@ public struct Session: Sendable {
         parkReasons[window] = nil
         lifted.remove(window)
         floatedForLevel.remove(window)
+        agentPlaced.remove(window)
         let wasFocused = name == focusedWorkspace && focused == window
         _ = workspaces[name]!.remove(window)
         var plan = Plan(frames: frames(of: name))
@@ -309,10 +320,12 @@ public struct Session: Sendable {
             parkedConcealed.remove(new)
             lifted.remove(new)
             floatedForLevel.remove(new)
+            agentPlaced.remove(new)
             changed.insert(current)
         }
         if lifted.remove(old) != nil { lifted.insert(new) }
         if floatedForLevel.remove(old) != nil { floatedForLevel.insert(new) }
+        if agentPlaced.remove(old) != nil { agentPlaced.insert(new) }
         parkReasons[new] = parkReasons.removeValue(forKey: old)
         workspaces[name]!.replace(old, with: new)
         home[old] = nil
@@ -409,13 +422,14 @@ public struct Session: Sendable {
     /// does and keeps the minimum Kosmos learned (docs/tree-lifecycle.md). Nil for a window that is not
     /// parked.
     public mutating func reopen(_ window: WindowID, to name: String?, floating: Bool, minimum: CGSize = .zero,
-                                parked reason: ParkReason? = nil) -> Plan? {
+                                parked reason: ParkReason? = nil, agentPlaced: Bool = false) -> Plan? {
         defer { check() }
         guard isParked(window) else { return nil }
         let concealed = parkedConcealed.contains(window), kept = learned[window]
         _ = remove(window)
         learned[window] = kept
-        return add(window, to: name, floating: floating, minimum: minimum, parked: reason, concealed: concealed)
+        return add(window, to: name, floating: floating, minimum: minimum, parked: reason, concealed: concealed,
+                   agentPlaced: agentPlaced)
     }
 
     /// Where the focus goes when an app unhides (docs/tree-lifecycle.md).
@@ -722,6 +736,7 @@ public struct Session: Sendable {
             || workspaces[source]!.floating.contains(window) && (source != Self.agent || floatedForLevel.contains(window))
         _ = workspaces[source]!.remove(window)
         mergedFrom[window] = nil
+        agentPlaced.remove(window)
         if let entering, !floating {
             let orientation = workspaces[name]!.root.orientation
             workspaces[name]!.insert(window, first: entering.isForward && orientation == entering.orientation)

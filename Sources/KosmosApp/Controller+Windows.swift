@@ -113,10 +113,12 @@ extension Controller {
             minimized: inventory.isMinimized(id) && !hiding.isWindowMinimized(id),
             appHidden: NSRunningApplication(processIdentifier: pid)?.isHidden == true && !hiding.isAppConcealed(pid)
         )
+        let placedForAgent = claimed || unprompted
         let placed: Session.Plan? = arrival == .reopened
-            ? session.reopen(id, to: workspace, floating: floats, minimum: minimum, parked: reason)
+            ? session.reopen(id, to: workspace, floating: floats, minimum: minimum, parked: reason,
+                             agentPlaced: placedForAgent)
             : session.add(id, to: workspace, at: center, floating: floats, minimum: minimum, parked: reason,
-                          concealed: hiding.isConcealed(id, pid: pid))
+                          concealed: hiding.isConcealed(id, pid: pid), agentPlaced: placedForAgent)
         guard var plan = placed else { return }
         // Reopened, or out of a tab group, while its app holds it off level 0 (docs/tree.md).
         if inventory.windows[id].map({ $0.level != 0 }) == true, let raised = session.leveled(id, raised: true) {
@@ -146,7 +148,8 @@ extension Controller {
                 controllerLog.info("\(id) floats \(float.rawValue, privacy: .public) at its own frame, \(Int(frame.width))x\(Int(frame.height)) at \(Int(frame.minX)), \(Int(frame.minY))")
             }
             if !claimed, arrival != .detached,
-               let ruleWorkspace = rule?.workspace, let dest = session.workspace(of: id), dest != ruleWorkspace {
+               let ruleWorkspace = rule?.workspace, let ruleTarget, ruleTarget != ruleWorkspace,
+               let dest = session.workspace(of: id), dest == ruleTarget {
                 controllerLog.notice("""
                     \(id) of \(app.bundleID ?? "?", privacy: .public) follows its app to workspace \
                     \(dest, privacy: .public) instead of rule workspace \(ruleWorkspace, privacy: .public)

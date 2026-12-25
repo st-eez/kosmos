@@ -164,3 +164,49 @@ private func appRule(workspace: String?, title: String? = nil) -> WindowRule {
     let agentRule = appRule(workspace: Session.agent)
     #expect(s.ruleWorkspace(for: 5583, rule: agentRule, siblings: [465], recent: [465]) == Session.agent)
 }
+
+@Test func agentPlacedWindowOnShownDisplayDoesNotPullUserWindows() {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+    // Focus workspace 3 on mainDisplay; workspace 5 is shown on leftDisplay, workspace 1 is hidden.
+    _ = s.perform(.workspace(.named("3")))
+
+    // Case B: agent-placed window on another display's shown workspace is the app's only window.
+    let agentDest = s.agentTarget()
+    #expect(agentDest == "5")
+    _ = s.add(500, to: agentDest, agentPlaced: true)
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
+
+    // Case A: user also has window 465 on hidden workspace 1; agent's shown window on 5 must not beat it.
+    _ = s.add(465, to: "1")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [465, 500], recent: [465]) == "1")
+
+    // Tab replacement carries the agentPlaced mark onto the replacement tab.
+    _ = s.replace(500, with: 502)
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [502], recent: []) == "1")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [465, 502], recent: [465]) == "1")
+
+    // Once the user explicitly moves the agent-placed window to workspace 2, it becomes theirs.
+    _ = s.perform(.moveNodeToWorkspace(.named("2"), focusFollowsWindow: false, window: 502))
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [502], recent: []) == "2")
+
+    // Reopening a parked window for an agent also marks it agentPlaced, and removing cleans up.
+    _ = s.add(600, to: "4", parked: .closedByApp)
+    _ = s.reopen(600, to: "5", floating: false, agentPlaced: true)
+    #expect(s.ruleWorkspace(for: 601, rule: rule, siblings: [600], recent: []) == "1")
+    _ = s.remove(600)
+}
+
+@Test func draggingAgentPlacedWindowClearsAgentMark() {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+    _ = s.perform(.workspace(.named("3")))
+    _ = s.add(500, to: "5", agentPlaced: true)
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "1")
+
+    _ = s.lift(500)
+    // Dropping onto mainDisplay (workspace 3) hands ownership to the user.
+    _ = s.drop(at: CGPoint(x: 500, y: 400))
+    #expect(s.workspace(of: 500) == "3")
+    #expect(s.ruleWorkspace(for: 501, rule: rule, siblings: [500], recent: []) == "3")
+}

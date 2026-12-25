@@ -85,6 +85,7 @@ extension Session {
             fit(window, in: name)
             home[window] = name
             if name != source { mergedFrom[window] = nil }
+            agentPlaced.remove(window)
             workspaces[name]!.focus(window)
             focusShown(name)
             plan.focus = .window(window)
