@@ -34,6 +34,15 @@
   names match by containment. A rule on the name never shadows one on the bundle
   identifier alone, whose app name is unknown, and a rule on the title shadows only a later
   one on the same title.
+- A whole-app rule's non-`agent` `workspace` places a running process's first open window;
+  once that process already has an open managed window outside `agent` (ignoring
+  closed-and-kept windows), a new window follows the existing process instead of splitting
+  it across workspaces (`Session.ruleWorkspace`). Two separate processes with the same
+  bundle identifier do not follow each other. When a process already spans workspaces,
+  Kosmos prefers the focused workspace, then another shown workspace, then hidden
+  workspaces, breaking ties by focus recency, then the rule's configured workspace, then
+  workspace order. Rules with `title` and rules with `workspace = 'agent'` still target
+  their configured `workspace`, and `float` rules apply to every matching window.
 - A rule's `title` matches the window's whole title, ignoring case, and the rule applies
   only when its app matches too, so it still needs `app-id` or `app-name`. A rule of the
   app without a title shadows it, so it goes first. The Bitwarden browser extension's

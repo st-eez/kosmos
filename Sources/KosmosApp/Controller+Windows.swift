@@ -98,9 +98,15 @@ extension Controller {
         let agentTarget = (claimed || unprompted)
             ? session.agentTarget(preferring: claimed ? claim?.workspace : nil, busyDisplays: busyDisplays())
             : nil
+        let ruleTarget = session.ruleWorkspace(
+            for: id,
+            rule: rule,
+            siblings: windowsOfApp(pid),
+            recent: recent
+        )
         let workspace = arrival == .detached ? nil
             : claimed ? agentTarget
-            : rule?.workspace ?? agentTarget
+            : ruleTarget ?? agentTarget
         let minimum = inventory.windows[id]?.minimum ?? .zero
         let reason = ParkReason.atAdmission(
             fullscreen: inventory.fullscreen.contains(id),
@@ -135,8 +141,17 @@ extension Controller {
         }
         if let saved {
             controllerLog.info("\(id) back on \(saved, privacy: .public) as the saved layout had it\(floating ? ", floating" : "", privacy: .public)")
-        } else if let float, let frame = inventory.windows[id]?.frame {
-            controllerLog.info("\(id) floats \(float.rawValue, privacy: .public) at its own frame, \(Int(frame.width))x\(Int(frame.height)) at \(Int(frame.minX)), \(Int(frame.minY))")
+        } else {
+            if let float, let frame = inventory.windows[id]?.frame {
+                controllerLog.info("\(id) floats \(float.rawValue, privacy: .public) at its own frame, \(Int(frame.width))x\(Int(frame.height)) at \(Int(frame.minX)), \(Int(frame.minY))")
+            }
+            if !claimed, arrival != .detached,
+               let ruleWorkspace = rule?.workspace, let dest = session.workspace(of: id), dest != ruleWorkspace {
+                controllerLog.notice("""
+                    \(id) of \(app.bundleID ?? "?", privacy: .public) follows its app to workspace \
+                    \(dest, privacy: .public) instead of rule workspace \(ruleWorkspace, privacy: .public)
+                    """)
+            }
         }
         let (focus, bringsPointer) = intake.admit(id, atLaunch: atLaunch, at: .now, facts: reportFacts, reports: reports)
         if focus == .adopt { plan.frames.merge(session.adopt(id).frames) { $1 } }

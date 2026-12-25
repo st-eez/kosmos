@@ -1,0 +1,166 @@
+import CoreGraphics
+import Testing
+@testable import KosmosCore
+
+private let mainDisplay = Monitor(id: 1, frame: CGRect(x: 0, y: 0, width: 1000, height: 800))
+private let leftDisplay = Monitor(id: 2, frame: CGRect(x: -1000, y: 0, width: 1000, height: 800))
+
+private func deskSession() -> Session {
+    Session(
+        names: ["1", "2", "3", "4", "5", "6"],
+        monitors: [leftDisplay, mainDisplay],
+        assigned: ["1": 1, "2": 1, "3": 1, "4": 1, "5": 2, "6": 2]
+    )
+}
+
+private func appRule(workspace: String?, title: String? = nil) -> WindowRule {
+    WindowRule(appID: "net.imput.helium", title: title, workspace: workspace)
+}
+
+@Test func ruleWorkspaceUsesConfiguredWorkspaceWhenAppHasNoOpenWindow() {
+    let s = deskSession()
+    #expect(s.ruleWorkspace(for: 10, rule: appRule(workspace: "1"), siblings: [], recent: []) == "1")
+    #expect(s.ruleWorkspace(for: 10, rule: appRule(workspace: nil), siblings: [], recent: []) == nil)
+    #expect(s.ruleWorkspace(for: 10, rule: nil, siblings: [], recent: []) == nil)
+}
+
+@Test func secondWindowFollowsMovedAppInsteadOfSplittingAcrossWorkspaces() {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+
+    // First window lands on workspace 1 by rule.
+    let firstTarget = s.ruleWorkspace(for: 465, rule: rule, siblings: [], recent: [])
+    #expect(firstTarget == "1")
+    _ = s.add(465, to: firstTarget)
+    #expect(s.workspace(of: 465) == "1")
+
+    // User moves it to workspace 2 and focuses workspace 2.
+    _ = s.perform(.moveNodeToWorkspace(.named("2"), focusFollowsWindow: true))
+    #expect(s.focusedWorkspace == "2")
+    #expect(s.workspace(of: 465) == "2")
+
+    // Second window (such as incognito) follows the existing window on workspace 2.
+    let secondTarget = s.ruleWorkspace(for: 5583, rule: rule, siblings: [465, 5583], recent: [465])
+    #expect(secondTarget == "2")
+    let plan = s.add(5583, to: secondTarget)
+    #expect(s.workspace(of: 5583) == "2")
+    #expect(plan.hide.isEmpty)
+
+    // Switching away hides both windows together on workspace 2 instead of splitting the app.
+    let switchPlan = s.perform(.workspace(.named("3")))!
+    #expect(Set(switchPlan.hide) == [465, 5583])
+
+    // Once every window of the app closes, the next window starts fresh on workspace 1.
+    _ = s.remove(465)
+    _ = s.remove(5583)
+    #expect(s.ruleWorkspace(for: 7000, rule: rule, siblings: [], recent: []) == "1")
+}
+
+@Test func secondWindowFollowsHiddenSiblingWhenTriggeredFromAnotherWorkspace() {
+    var s = deskSession()
+    _ = s.add(465, to: "2")
+    _ = s.perform(.workspace(.named("3")))
+    #expect(s.focusedWorkspace == "3")
+
+    let target = s.ruleWorkspace(for: 5583, rule: appRule(workspace: "1"), siblings: [465], recent: [465])
+    #expect(target == "2")
+}
+
+@Test func splitAppPrefersFocusedThenShownThenMostRecentHiddenSibling() {
+    var s = deskSession()
+    // Focus workspace 2 on mainDisplay, workspace 5 is shown on leftDisplay, 4 and 6 are hidden.
+    _ = s.perform(.workspace(.named("2")))
+    _ = s.add(10, to: "2")
+    _ = s.add(20, to: "5")
+    _ = s.add(30, to: "4")
+    _ = s.add(40, to: "6")
+
+    let rule = appRule(workspace: "1")
+
+    // 1. Focused workspace beats another shown workspace even if the other sibling was more recent.
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [10, 20, 30, 40], recent: [10, 30, 40, 20]) == "2")
+
+    // 2. Without a sibling on the focused workspace, a shown workspace beats a hidden one.
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [20, 30, 40], recent: [20, 30, 40]) == "5")
+
+    // 3. When all siblings are hidden, the most recently focused sibling wins.
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [30, 40], recent: [30, 40]) == "6")
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [30, 40], recent: [40, 30]) == "4")
+}
+
+@Test func multipleShownSiblingsUseRecencyAndTieBreakDeterministically() {
+    let thirdDisplay = Monitor(id: 3, frame: CGRect(x: 1000, y: 0, width: 1000, height: 800))
+    var three = Session(
+        names: ["1", "2", "5", "8"],
+        monitors: [leftDisplay, mainDisplay, thirdDisplay],
+        assigned: ["1": 1, "2": 1, "5": 2, "8": 3]
+    )
+    // Focused on "2" (main); "5" (left) and "8" (third) are both shown.
+    _ = three.perform(.workspace(.named("2")))
+    _ = three.add(10, to: "5")
+    _ = three.add(20, to: "8")
+    let rule = appRule(workspace: "1")
+    #expect(three.ruleWorkspace(for: 99, rule: rule, siblings: [10, 20], recent: [10, 20]) == "8")
+    #expect(three.ruleWorkspace(for: 99, rule: rule, siblings: [10, 20], recent: [20, 10]) == "5")
+
+    var s = deskSession()
+    _ = s.perform(.workspace(.named("2")))
+    _ = s.add(10, to: "1")
+    _ = s.add(20, to: "4")
+    _ = s.add(30, to: "6")
+
+    // Tie with rule.workspace present prefers rule.workspace regardless of sibling input order.
+    let ruleOn4 = appRule(workspace: "4")
+    #expect(s.ruleWorkspace(for: 99, rule: ruleOn4, siblings: [10, 20, 30], recent: []) == "4")
+    #expect(s.ruleWorkspace(for: 99, rule: ruleOn4, siblings: [30, 20, 10], recent: []) == "4")
+
+    // Tie without rule.workspace prefers the earliest workspace in Session.names regardless of order.
+    let ruleOn3 = appRule(workspace: "3")
+    #expect(s.ruleWorkspace(for: 99, rule: ruleOn3, siblings: [20, 30], recent: []) == "4")
+    #expect(s.ruleWorkspace(for: 99, rule: ruleOn3, siblings: [30, 20], recent: []) == "4")
+}
+
+@Test func ruleWorkspaceIgnoresAgentSelfAndClosedByAppSiblings() {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+
+    // Agent workspace sibling and unplaced sibling (such as a deselected native tab) are ignored.
+    _ = s.add(10, to: Session.agent)
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [10, 777], recent: [10, 777]) == "1")
+
+    // Closed-and-kept sibling is ignored, and a reopened window never follows itself.
+    _ = s.add(20, to: "2", parked: .closedByApp)
+    #expect(s.ruleWorkspace(for: 20, rule: rule, siblings: [10, 20], recent: [20]) == "1")
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [10, 20], recent: [20]) == "1")
+
+    // A live sibling on a non-agent workspace still wins even when agent/closed siblings exist.
+    _ = s.add(30, to: "4")
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [10, 20, 30], recent: [10, 20]) == "4")
+}
+
+@Test func ruleWorkspaceFollowsParkedUserWindows() {
+    var s = deskSession()
+    let rule = appRule(workspace: "1")
+
+    _ = s.add(10, to: "2", parked: .minimized)
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [10], recent: []) == "2")
+
+    _ = s.remove(10)
+    _ = s.add(11, to: "3", parked: .appHidden)
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [11], recent: []) == "3")
+
+    _ = s.remove(11)
+    _ = s.add(12, to: "4", parked: .fullscreen)
+    #expect(s.ruleWorkspace(for: 99, rule: rule, siblings: [12], recent: []) == "4")
+}
+
+@Test func titleSpecificAndAgentWorkspaceRulesStillTargetTheirConfiguredWorkspace() {
+    var s = deskSession()
+    _ = s.add(465, to: "2")
+
+    let titleRule = appRule(workspace: "6", title: "Music")
+    #expect(s.ruleWorkspace(for: 5583, rule: titleRule, siblings: [465], recent: [465]) == "6")
+
+    let agentRule = appRule(workspace: Session.agent)
+    #expect(s.ruleWorkspace(for: 5583, rule: agentRule, siblings: [465], recent: [465]) == Session.agent)
+}

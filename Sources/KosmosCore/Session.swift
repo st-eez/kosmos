@@ -233,6 +233,26 @@ public struct Session: Sendable {
 
     // MARK: Windows arriving and leaving
 
+    /// Workspace a `rule` places `window` on (docs/config.md): a whole-app rule targeting a
+    /// non-`agent` workspace follows an open sibling of the same process instead of splitting
+    /// it across workspaces. `recent` is newest last.
+    public func ruleWorkspace(for window: WindowID, rule: WindowRule?,
+                              siblings: [WindowID], recent: [WindowID]) -> String? {
+        guard let configured = rule?.workspace else { return nil }
+        guard rule?.title == nil, configured != Self.agent else { return configured }
+        func rank(_ sibling: WindowID) -> (Int, Int, Int, Int) {
+            let workspace = home[sibling]!
+            return (workspace == focusedWorkspace ? 2 : isShown(workspace) ? 1 : 0,
+                    recent.lastIndex(of: sibling) ?? -1,
+                    workspace == configured ? 1 : 0,
+                    -names.firstIndex(of: workspace)!)
+        }
+        let open = siblings.filter {
+            $0 != window && parkReasons[$0] != .closedByApp && home[$0] != nil && home[$0] != Self.agent
+        }
+        return open.max { rank($0) < rank($1) }.flatMap { home[$0] } ?? configured
+    }
+
     /// `point` is the window's center (docs/displays.md), and `minimum` the one WindowServer
     /// reads for it. A window the restored layout has goes back to its place there, whatever
     /// `name` and `floating` say (docs/tree-lifecycle.md). With a `reason`, the window waits parked. A

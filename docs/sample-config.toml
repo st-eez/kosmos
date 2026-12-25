@@ -214,9 +214,10 @@ app-id = 'net.imput.helium'
 title = 'Bitwarden'
 float = true
 
-# Daily apps on fixed workspaces. A rule applies to new windows; a window moved by hand
-# stays where it is. Launching or activating an app whose new window a rule sends to a
-# hidden workspace switches to that workspace, as a Hyprland workspace rule without
+# Daily apps on fixed workspaces. A workspace rule places an app's first open window;
+# once moved by hand, the app stays where it is and new windows follow it there until
+# every window of the app closes. Launching or activating an app whose new window lands on
+# a hidden workspace switches to that workspace, as a Hyprland workspace rule without
 # `silent` does. A window an app opens in the background leaves the workspaces alone, and
 # so does one an agent, a script or `open -a` opens.
 [[rule]]
@@ -244,8 +245,8 @@ workspace = '6'
 app-name = 'YouTube'
 workspace = '7'
 
-# Every Chrome window, including browser test launches, tiles on workspace 4, away from
-# the current work.
+# Chrome and browser test launches start on workspace 4, away from the current work.
+# A separate test process still starts on 4 even if Chrome was moved elsewhere.
 [[rule]]
 app-id = 'com.google.Chrome'
 workspace = '4'

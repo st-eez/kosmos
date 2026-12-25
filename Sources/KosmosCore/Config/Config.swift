@@ -130,8 +130,9 @@ public struct WindowRule: Equatable, Sendable {
     public var title: String?
     /// Float the window, or tile it when false.
     public var float: Bool?
-    /// Put the window on this workspace, which Kosmos shows when the window's app keyed it
-    /// (AdmissionFocus).
+    /// Put the app's first open window on this workspace (subsequent windows of a whole-app
+    /// non-`agent` rule follow an open sibling, docs/config.md), which Kosmos shows when the
+    /// window's app keyed it (AdmissionFocus).
     public var workspace: String?
 
     /// `title` is nil for a window whose title did not read, which no rule on the title matches.

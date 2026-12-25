@@ -54,7 +54,9 @@ and native tab pairing (`Tabs`).
     as a minimized one does, and its focus moves on as [focus-paths.md](focus-paths.md) says for a
     window closed and kept. When the app orders it in again it opens as a new window does
     (`Session.reopen`): it leaves its parked place, joins the focused workspace or its
-    rule's, and keeps the minimum size Kosmos learned for it ([geometry.md](geometry.md)). To the user a closed window
+    rule's workspace (following an open sibling of the same process when a whole-app
+    non-`agent` rule applies, [config.md](config.md)), and keeps the minimum size Kosmos
+    learned for it ([geometry.md](geometry.md)). To the user a closed window
     is closed, and in Omarchy reopening makes a new window on the current workspace.
     Before this, Activity Monitor closed with Command-W on workspace 3 came back there
     when reopened from workspace 5. It reopens at its order-in,
@@ -110,7 +112,8 @@ and native tab pairing (`Tabs`).
     reported after the look changes the window's reason, and it returns when restored.
     The ceiling: after a hide whose report lands after the look, the app's windows park
     as closed and kept, and when the app unhides they reopen on the focused workspace, or
-    their rule's, instead of going back to their places. The log shows it as a "closed
+    their rule's target (following an open sibling when one exists), instead of going back
+    to their places. The log shows it as a "closed
     and kept by its app: parked" line for each window before the app's "hid" line. The
     upgrade path is for the hide to take its app's windows that parked as closed and kept
     within the departure bound.
